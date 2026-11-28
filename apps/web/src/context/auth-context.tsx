@@ -1,13 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { useAuth, useClerk } from '@clerk/clerk-react';
 import type { UserProfile, UserRole } from '@forgeflow/shared-types';
-import { fetchMe, setAuthTokenGetter } from '../lib/api-client';
+import { ApiError, fetchMe, setAuthTokenGetter } from '../lib/api-client';
 
 export interface AuthContextValue {
   isLoaded: boolean;
   isSignedIn: boolean;
   user: UserProfile | null;
   role: UserRole;
+  authError: string | null;
   refetch: () => Promise<void>;
   signOut: () => Promise<void>;
 }
@@ -19,6 +20,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const { signOut: clerkSignOut } = useClerk();
   const [user, setUser] = useState<UserProfile | null>(null);
   const [profileLoaded, setProfileLoaded] = useState<boolean>(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [sessionInvalidated, setSessionInvalidated] = useState<boolean>(false);
 
   useEffect(() => {
     setAuthTokenGetter(() => getToken());
@@ -28,19 +31,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!clerkLoaded) return;
     if (!clerkSignedIn) {
       setUser(null);
+      setAuthError(null);
+      setSessionInvalidated(false);
       setProfileLoaded(true);
       return;
     }
+    setAuthError(null);
     try {
       const profile = await fetchMe();
       setUser(profile);
+      setSessionInvalidated(false);
     } catch (err) {
-      console.error('Failed to load user from /api/me:', err);
       setUser(null);
+      if (err instanceof ApiError && err.status === 401) {
+        setSessionInvalidated(true);
+        await clerkSignOut({ redirectUrl: '/' }).catch(() => {});
+      } else {
+        setAuthError(
+          err instanceof Error
+            ? err.message
+            : 'Authentication service is temporarily unavailable. Please retry.'
+        );
+      }
     } finally {
       setProfileLoaded(true);
     }
-  }, [clerkLoaded, clerkSignedIn]);
+  }, [clerkLoaded, clerkSignedIn, clerkSignOut]);
 
   useEffect(() => {
     if (clerkLoaded) {
@@ -54,9 +70,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     <AuthContext.Provider
       value={{
         isLoaded: clerkLoaded && (!clerkSignedIn || profileLoaded),
-        isSignedIn: Boolean(clerkSignedIn),
+        isSignedIn: Boolean(clerkSignedIn) && !sessionInvalidated,
         user,
         role,
+        authError,
         refetch: loadUser,
         signOut: () => clerkSignOut({ redirectUrl: '/' }),
       }}

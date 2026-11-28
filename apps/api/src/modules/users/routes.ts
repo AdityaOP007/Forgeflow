@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
-import { asc, count, eq } from 'drizzle-orm';
+import { and, asc, count, eq, ne } from 'drizzle-orm';
 import {
   updateUserRoleSchema,
   type ListUsersResponse,
@@ -73,7 +73,7 @@ usersRouter.patch(
         const [{ value: adminCount }] = await db
           .select({ value: count() })
           .from(users)
-          .where(eq(users.role, 'admin'));
+          .where(and(eq(users.role, 'admin'), ne(users.clerk_id, 'local-admin')));
         if (Number(adminCount) <= 1) {
           res.status(409).json({
             error: {

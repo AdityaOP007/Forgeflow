@@ -17,7 +17,8 @@
     "db:reset": "tsx src/db/reset.ts",
     "verify:template": "tsx scripts/verify-template.ts",
     "github:check": "tsx scripts/github-check.ts",
-    "github:smoke": "tsx scripts/github-smoke.ts"
+    "github:smoke": "tsx scripts/github-smoke.ts",
+    "users:retire-local-admin": "tsx scripts/retire-local-admin.ts"
   },
   "dependencies": {
     "@clerk/express": "2.1.99",

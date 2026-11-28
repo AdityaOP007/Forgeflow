@@ -38,7 +38,7 @@ const queryClient = new QueryClient({
 });
 
 function AppRouter() {
-  const { isLoaded, isSignedIn } = useAppAuth();
+  const { isLoaded, isSignedIn, authError, refetch, signOut } = useAppAuth();
 
   if (!isLoaded) {
     return (
@@ -62,6 +62,33 @@ function AppRouter() {
           </div>
         </div>
         <SignIn />
+      </div>
+    );
+  }
+
+  if (authError) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
+        <div className="max-w-md rounded-lg border border-rose-500/40 bg-rose-950/20 p-6 space-y-4 text-center">
+          <h1 className="text-lg font-semibold text-white">Authentication Service Unavailable</h1>
+          <p className="text-sm text-slate-300">{authError}</p>
+          <div className="flex items-center justify-center space-x-3">
+            <button
+              type="button"
+              onClick={() => refetch()}
+              className="px-4 py-2 rounded-md bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white"
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={() => signOut()}
+              className="px-4 py-2 rounded-md border border-slate-700 hover:bg-slate-800 text-sm font-medium text-slate-200"
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
       </div>
     );
   }

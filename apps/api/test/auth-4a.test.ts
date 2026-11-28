@@ -7,6 +7,7 @@ import { auditLogs, services, users } from '../src/db/schema.js';
 import { createClerkAuthVerifier } from '../src/middleware/auth.js';
 import { resetEnv } from '../src/config/env.js';
 import { redactSecrets } from '../src/utils/redact.js';
+import { LOCAL_ADMIN_CLERK_ID, retireLocalAdmin } from '../scripts/retire-local-admin.js';
 import { app, cleanTables, seedUsers, testAuthVerifier, testUsers } from './setup.js';
 
 interface RouteEntry {
@@ -717,6 +718,7 @@ describe('Checkpoint 4A — Clerk Auth, Members, Ownership & Audit Logs', () => 
         return req.send({});
       };
 
+      const tableRows: string[] = [];
       for (const spec of matrix) {
         const unauthRes = await execRoute(spec);
         expect(unauthRes.status, `unauth ${spec.method} ${spec.path}`).toBe(spec.unauthStatus);
@@ -732,7 +734,93 @@ describe('Checkpoint 4A — Clerk Auth, Members, Ownership & Audit Logs', () => 
 
         const aRes = await execRoute(spec, 'admin-token');
         expect(spec.adminStatus, `admin ${spec.method} ${spec.path}`).toContain(aRes.status);
+
+        tableRows.push(
+          `| ${spec.method} ${spec.path} | ${unauthRes.status} | ${vRes.status} | ${dRes.status} | ${aRes.status} |`
+        );
       }
+      console.log(
+        [
+          'ROLE_MATRIX_TABLE:',
+          '| Route | Unauth | Viewer | Developer | Admin |',
+          '| :--- | :--- | :--- | :--- | :--- |',
+          ...tableRows,
+        ].join('\n')
+      );
+    });
+
+    it('excludes local-admin from last-admin guard and retireLocalAdmin demotes it safely and idempotently', async () => {
+      // Seed legacy local-admin alongside testUsers.admin
+      const [legacyLocal] = await db
+        .insert(users)
+        .values({
+          clerk_id: LOCAL_ADMIN_CLERK_ID,
+          email: 'local-admin@forgeflow.local',
+          name: 'Local Admin',
+          role: 'admin',
+        })
+        .returning();
+
+      const [svcOwnedByLegacy] = await db
+        .insert(services)
+        .values({
+          name: 'legacy-owned-svc',
+          slug: 'legacy-owned-svc',
+          owner_id: legacyLocal.id,
+        })
+        .returning();
+
+      // Even though legacyLocal has role='admin', testUsers.admin is still the ONLY real admin
+      const fakeAdminApp = createApp({
+        auth: (req, _res, next) => {
+          req.auth = {
+            userId: testUsers.devOwner.id,
+            email: testUsers.devOwner.email,
+            name: testUsers.devOwner.name,
+            role: 'admin',
+            clerkId: testUsers.devOwner.clerk_id,
+          };
+          next();
+        },
+      });
+      const demoteRealRes = await request(fakeAdminApp)
+        .patch(`/api/users/${testUsers.admin.id}/role`)
+        .send({ role: 'developer' });
+      expect(demoteRealRes.status).toBe(409);
+      expect(demoteRealRes.body.error.code).toBe('LAST_ADMIN_CANNOT_BE_DEMOTED');
+
+      // retireLocalAdmin succeeds when another real admin exists
+      const res1 = await retireLocalAdmin();
+      expect(res1.retired).toBe(true);
+
+      const [retiredRow] = await db
+        .select()
+        .from(users)
+        .where(eq(users.clerk_id, LOCAL_ADMIN_CLERK_ID));
+      expect(retiredRow.role).toBe('viewer');
+
+      // Services are untouched
+      const [svcAfter] = await db
+        .select()
+        .from(services)
+        .where(eq(services.id, svcOwnedByLegacy.id));
+      expect(svcAfter.owner_id).toBe(legacyLocal.id);
+
+      // Audit log written
+      const [audit] = await db
+        .select()
+        .from(auditLogs)
+        .where(eq(auditLogs.action, 'user.local_admin_retired'));
+      expect(audit).toBeDefined();
+      expect(audit.resource_id).toBe(legacyLocal.id);
+
+      // Idempotent on second run
+      const res2 = await retireLocalAdmin();
+      expect(res2.retired).toBe(false);
+
+      // Refuses if no other real admin exists
+      await db.update(users).set({ role: 'viewer' }).where(eq(users.id, testUsers.admin.id));
+      await expect(retireLocalAdmin()).rejects.toThrow('at least one other admin');
     });
 
     it('webhook route works without Clerk auth when configured', async () => {
