@@ -17,11 +17,9 @@
     "db:reset": "tsx src/db/reset.ts",
     "verify:template": "tsx scripts/verify-template.ts",
     "github:check": "tsx scripts/github-check.ts",
-    "github:smoke": "tsx scripts/github-smoke.ts",
-    "users:retire-local-admin": "tsx scripts/retire-local-admin.ts"
+    "github:smoke": "tsx scripts/github-smoke.ts"
   },
   "dependencies": {
-    "@clerk/express": "2.1.99",
     "@forgeflow/shared-types": "workspace:*",
     "@octokit/auth-app": "8.3.1",
     "@octokit/rest": "22.0.1",

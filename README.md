@@ -10,7 +10,7 @@ ForgeFlow is an Internal Developer Platform (IDP) web portal that empowers engin
 >
 > **Phase 1 (Foundation and Service Catalog)**: PostgreSQL persistence with Drizzle ORM, local admin mode with server-side RBAC (`admin`, `developer`, `viewer`), service catalog CRUD, architecture templates, dashboard overview, and comprehensive API testing.
 >
-> **Note on Authentication**: The platform currently runs in **local development mode** as a single built-in local admin user (`admin@forgeflow.local`, role: `admin`), bypassing sign-in requirements. Full Clerk authentication has been safely preserved in git tag `phase-1-clerk` and will be reintroduced in a later phase alongside an enterprise SSO provider option.
+> **Note on Authentication**: Real authentication is deferred to a final step. The platform currently runs in **local single-user mode** as a single built-in local admin user (`admin@forgeflow.local`, role: `admin`), meaning anyone who can reach `127.0.0.1:4000` is an admin. The Clerk authentication implementation is preserved in git tag `phase-4a-clerk` (and the earlier Phase 1 snapshot in `phase-1-clerk`) for reintroduction in the final step.
 
 ---
 

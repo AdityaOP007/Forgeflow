@@ -28,26 +28,11 @@ import type {
   DeployServiceResponse,
   RollbackDeploymentInput,
   UndeployServiceResponse,
-  ListUsersResponse,
-  UserRole,
   AuditLogItem,
   ListAuditLogsQuery,
 } from '@forgeflow/shared-types';
 
 const API_BASE_URL = (import.meta as { env?: { VITE_API_URL?: string } }).env?.VITE_API_URL || '';
-
-type AuthTokenGetter = (options?: { skipCache?: boolean }) => Promise<string | null>;
-
-let authTokenGetter: AuthTokenGetter | null = null;
-let onUnauthorizedCallback: (() => void) | null = null;
-
-export function setAuthTokenGetter(getter: AuthTokenGetter): void {
-  authTokenGetter = getter;
-}
-
-export function setOnUnauthorized(callback: (() => void) | null): void {
-  onUnauthorizedCallback = callback;
-}
 
 export class ApiError extends Error {
   status: number;
@@ -69,28 +54,17 @@ export async function apiRequest<T>(
   const url = `${API_BASE_URL}${path}`;
 
   let attempt = 0;
-  let retriedAuth = false;
   while (true) {
     try {
-      const token = authTokenGetter ? await authTokenGetter({ skipCache: retriedAuth }) : null;
       const res = await fetch(url, {
         ...rest,
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
           ...headers,
         },
       });
 
-      if (res.status === 401 && !retriedAuth && authTokenGetter) {
-        retriedAuth = true;
-        continue;
-      }
-
       if (!res.ok) {
-        if (res.status === 401) {
-          onUnauthorizedCallback?.();
-        }
         let errBody: { error?: { message?: string; code?: string } } | null = null;
         try {
           errBody = await res.json();
@@ -317,28 +291,6 @@ export async function undeployService(serviceId: string): Promise<UndeployServic
       method: 'POST',
     }
   );
-}
-
-export async function fetchUsers(): Promise<UserProfile[]> {
-  const res = await apiRequest<ListUsersResponse>('/api/users');
-  return res.data;
-}
-
-export async function updateUserRole(userId: string, role: UserRole): Promise<UserProfile> {
-  return apiRequest<UserProfile>(`/api/users/${userId}/role`, {
-    method: 'PATCH',
-    body: JSON.stringify({ role }),
-  });
-}
-
-export async function updateServiceOwner(
-  serviceId: string,
-  ownerId: string
-): Promise<ServiceDetail> {
-  return apiRequest<ServiceDetail>(`/api/services/${serviceId}/owner`, {
-    method: 'PATCH',
-    body: JSON.stringify({ ownerId }),
-  });
 }
 
 export async function fetchAuditLogs(

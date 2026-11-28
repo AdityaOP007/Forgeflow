@@ -30,12 +30,12 @@ ForgeFlow is an Internal Developer Platform (IDP) designed to streamline microse
 
 ## Authentication Architecture
 
-ForgeFlow currently operates in **local development mode**:
+Authentication is **deferred to a final step**. ForgeFlow currently operates in **local single-user mode**:
 
-- Single built-in local administrator user (`Local Admin`, `admin@forgeflow.local`, role: `admin`).
+- Single built-in local administrator user (`Local Admin`, `admin@forgeflow.local`, role: `admin`), meaning anyone who can reach `127.0.0.1:4000` is an admin.
 - Express server binds to `127.0.0.1` and fails startup if `NODE_ENV === 'production'`.
 - Database schema retains `users.clerk_id` as an external-auth identity placeholder column (`local-admin`).
-- Production Clerk authentication has been saved under git tag `phase-1-clerk` and will be reintroduced alongside enterprise SSO options.
+- The Clerk authentication implementation is preserved under git tag `phase-4a-clerk` (and the earlier Phase 1 snapshot under `phase-1-clerk`) to be restored in the final step.
 
 ---
 

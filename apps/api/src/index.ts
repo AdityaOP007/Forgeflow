@@ -8,15 +8,13 @@ const envPath = path.join(repoRoot, 'apps/api/.env');
 dotenv.config({ path: envPath });
 console.log(`Loaded env from ${envPath}`);
 
-import { assertClerkConfigured, loadEnv } from './config/env.js';
+import { loadEnv } from './config/env.js';
 import { createApp } from './app.js';
-import { createClerkAuthVerifier } from './middleware/auth.js';
+import { localUserAuthVerifier } from './middleware/auth.js';
 
 const env = loadEnv();
-assertClerkConfigured(env);
-
 const app = createApp({
-  auth: createClerkAuthVerifier(),
+  auth: localUserAuthVerifier,
   webOrigin: env.WEB_ORIGIN,
 });
 
