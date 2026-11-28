@@ -336,14 +336,45 @@ describe('Checkpoint 4A — Clerk Auth, Members, Ownership & Audit Logs', () => 
       expect(auditRow.resource_id).toBe(svc.id);
     });
 
-    it('GET /api/audit-logs enforces role matrix, supports filters, newest first, and exact camelCase keys', async () => {
+    it('GET /api/audit-logs enforces role matrix, scopes developers to own actions and owned services, supports filters, newest first, and exact camelCase keys', async () => {
+      const [ownedSvc] = await db
+        .insert(services)
+        .values({
+          name: 'audit-owned-svc',
+          slug: 'audit-owned-svc',
+          owner_id: testUsers.devOwner.id,
+        })
+        .returning();
+      const [otherSvc] = await db
+        .insert(services)
+        .values({
+          name: 'audit-other-svc',
+          slug: 'audit-other-svc',
+          owner_id: testUsers.otherDev.id,
+        })
+        .returning();
+
       await db.insert(auditLogs).values([
         {
           actor_id: testUsers.devOwner.id,
           action: 'service.create',
           resource_type: 'service',
-          resource_id: '11111111-1111-1111-1111-111111111111',
+          resource_id: ownedSvc.id,
           timestamp: new Date('2026-11-27T10:00:00.000Z'),
+        },
+        {
+          actor_id: testUsers.admin.id,
+          action: 'service.owner_updated',
+          resource_type: 'service',
+          resource_id: ownedSvc.id,
+          timestamp: new Date('2026-11-28T09:00:00.000Z'),
+        },
+        {
+          actor_id: testUsers.admin.id,
+          action: 'service.update',
+          resource_type: 'service',
+          resource_id: otherSvc.id,
+          timestamp: new Date('2026-11-28T09:30:00.000Z'),
         },
         {
           actor_id: testUsers.admin.id,
@@ -360,13 +391,16 @@ describe('Checkpoint 4A — Clerk Auth, Members, Ownership & Audit Logs', () => 
           .status
       ).toBe(403);
 
-      // Developer & Admin get 200
+      // Developer sees own actions + actions on services they own (2 entries), NOT otherSvc or user.role_updated
       const devRes = await request(app)
         .get('/api/audit-logs')
         .set('Authorization', 'Bearer dev-owner-token');
       expect(devRes.status).toBe(200);
       expect(devRes.body.data).toHaveLength(2);
-      expect(devRes.body.data[0].action).toBe('user.role_updated');
+      expect(devRes.body.data.map((d: { action: string }) => d.action)).toEqual([
+        'service.owner_updated',
+        'service.create',
+      ]);
       expect(Object.keys(devRes.body.data[0]).sort()).toEqual([
         'action',
         'actorEmail',
@@ -377,6 +411,14 @@ describe('Checkpoint 4A — Clerk Auth, Members, Ownership & Audit Logs', () => 
         'resourceType',
         'timestamp',
       ]);
+
+      // Admin sees everything (4 entries), newest first
+      const adminRes = await request(app)
+        .get('/api/audit-logs')
+        .set('Authorization', 'Bearer admin-token');
+      expect(adminRes.status).toBe(200);
+      expect(adminRes.body.data).toHaveLength(4);
+      expect(adminRes.body.data[0].action).toBe('user.role_updated');
 
       // Filter by action and resourceType
       const filtered = await request(app)
@@ -821,6 +863,51 @@ describe('Checkpoint 4A — Clerk Auth, Members, Ownership & Audit Logs', () => 
       // Refuses if no other real admin exists
       await db.update(users).set({ role: 'viewer' }).where(eq(users.id, testUsers.admin.id));
       await expect(retireLocalAdmin()).rejects.toThrow('at least one other admin');
+    });
+
+    it('last-admin guard: blocks one real admin demoting themselves (409), allows demoting one of two real admins (200), and allows demoting local-admin when one real admin exists (200)', async () => {
+      // 1. One real admin demoting themselves -> 409
+      const selfDemote = await request(app)
+        .patch(`/api/users/${testUsers.admin.id}/role`)
+        .set('Authorization', 'Bearer admin-token')
+        .send({ role: 'viewer' });
+      expect(selfDemote.status).toBe(409);
+
+      // 2. Demoting local-admin when one real admin exists -> 200
+      const [legacyLocal] = await db
+        .insert(users)
+        .values({
+          clerk_id: LOCAL_ADMIN_CLERK_ID,
+          email: 'local-admin@forgeflow.local',
+          name: 'Local Admin',
+          role: 'admin',
+        })
+        .returning();
+
+      const demoteLocal = await request(app)
+        .patch(`/api/users/${legacyLocal.id}/role`)
+        .set('Authorization', 'Bearer admin-token')
+        .send({ role: 'viewer' });
+      expect(demoteLocal.status).toBe(200);
+      expect(demoteLocal.body.role).toBe('viewer');
+
+      // 3. Two real admins -> demoting one is allowed (200)
+      const [secondRealAdmin] = await db
+        .insert(users)
+        .values({
+          clerk_id: 'second_real_admin',
+          email: 'second-admin@example.com',
+          name: 'Second Admin',
+          role: 'admin',
+        })
+        .returning();
+
+      const demoteSecond = await request(app)
+        .patch(`/api/users/${secondRealAdmin.id}/role`)
+        .set('Authorization', 'Bearer admin-token')
+        .send({ role: 'developer' });
+      expect(demoteSecond.status).toBe(200);
+      expect(demoteSecond.body.role).toBe('developer');
     });
 
     it('webhook route works without Clerk auth when configured', async () => {

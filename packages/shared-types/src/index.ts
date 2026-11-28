@@ -152,6 +152,14 @@ export interface DashboardSummary {
 }
 
 // ─── User ────────────────────────────────────────────────────────────
+export interface ApiErrorResponse {
+  error: {
+    code: string;
+    message: string;
+    details?: unknown;
+  };
+}
+
 export interface UserProfile {
   id: string;
   clerkId: string;

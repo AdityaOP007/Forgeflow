@@ -3,6 +3,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { and, asc, count, eq, ne } from 'drizzle-orm';
 import {
   updateUserRoleSchema,
+  type ApiErrorResponse,
   type ListUsersResponse,
   type UserProfile,
   type UserRole,
@@ -45,7 +46,7 @@ usersRouter.patch(
   '/:id/role',
   requireRole('admin'),
   validate(updateUserRoleSchema),
-  async (req: Request, res: Response<UserProfile>, next: NextFunction) => {
+  async (req: Request, res: Response<UserProfile | ApiErrorResponse>, next: NextFunction) => {
     try {
       const targetId = req.params.id;
       const { role: newRole } = req.body as { role: UserRole };
@@ -57,7 +58,7 @@ usersRouter.patch(
             code: 'SELF_ROLE_CHANGE_NOT_ALLOWED',
             message: 'Admins cannot change their own role',
           },
-        } as unknown as UserProfile);
+        });
         return;
       }
 
@@ -65,22 +66,24 @@ usersRouter.patch(
       if (!target) {
         res.status(404).json({
           error: { code: 'NOT_FOUND', message: 'User not found' },
-        } as unknown as UserProfile);
+        });
         return;
       }
 
       if (target.role === 'admin' && newRole !== 'admin') {
-        const [{ value: adminCount }] = await db
+        const [{ value: remainingAdmins }] = await db
           .select({ value: count() })
           .from(users)
-          .where(and(eq(users.role, 'admin'), ne(users.clerk_id, 'local-admin')));
-        if (Number(adminCount) <= 1) {
+          .where(
+            and(eq(users.role, 'admin'), ne(users.id, targetId), ne(users.clerk_id, 'local-admin'))
+          );
+        if (Number(remainingAdmins) === 0) {
           res.status(409).json({
             error: {
               code: 'LAST_ADMIN_CANNOT_BE_DEMOTED',
               message: 'Cannot demote the last remaining admin',
             },
-          } as unknown as UserProfile);
+          });
           return;
         }
       }

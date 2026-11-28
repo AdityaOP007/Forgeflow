@@ -34,12 +34,19 @@ import type {
   ListAuditLogsQuery,
 } from '@forgeflow/shared-types';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || '';
+const API_BASE_URL = (import.meta as { env?: { VITE_API_URL?: string } }).env?.VITE_API_URL || '';
 
-let authTokenGetter: (() => Promise<string | null>) | null = null;
+type AuthTokenGetter = (options?: { skipCache?: boolean }) => Promise<string | null>;
 
-export function setAuthTokenGetter(getter: () => Promise<string | null>): void {
+let authTokenGetter: AuthTokenGetter | null = null;
+let onUnauthorizedCallback: (() => void) | null = null;
+
+export function setAuthTokenGetter(getter: AuthTokenGetter): void {
   authTokenGetter = getter;
+}
+
+export function setOnUnauthorized(callback: (() => void) | null): void {
+  onUnauthorizedCallback = callback;
 }
 
 export class ApiError extends Error {
@@ -62,9 +69,10 @@ export async function apiRequest<T>(
   const url = `${API_BASE_URL}${path}`;
 
   let attempt = 0;
+  let retriedAuth = false;
   while (true) {
     try {
-      const token = authTokenGetter ? await authTokenGetter() : null;
+      const token = authTokenGetter ? await authTokenGetter({ skipCache: retriedAuth }) : null;
       const res = await fetch(url, {
         ...rest,
         headers: {
@@ -74,7 +82,15 @@ export async function apiRequest<T>(
         },
       });
 
+      if (res.status === 401 && !retriedAuth && authTokenGetter) {
+        retriedAuth = true;
+        continue;
+      }
+
       if (!res.ok) {
+        if (res.status === 401) {
+          onUnauthorizedCallback?.();
+        }
         let errBody: { error?: { message?: string; code?: string } } | null = null;
         try {
           errBody = await res.json();

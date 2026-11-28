@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
-import { and, count, desc, eq, gte, lte } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, lte, or } from 'drizzle-orm';
 import {
   listAuditLogsQuerySchema,
   type AuditLogItem,
@@ -8,7 +8,7 @@ import {
   type PaginatedResponse,
 } from '@forgeflow/shared-types';
 import { db } from '../../db/client.js';
-import { auditLogs, users } from '../../db/schema.js';
+import { auditLogs, services, users } from '../../db/schema.js';
 import { requireRole } from '../../middleware/requireRole.js';
 import { validate } from '../../middleware/validate.js';
 
@@ -31,6 +31,25 @@ auditRouter.get(
       if (actorId) conditions.push(eq(auditLogs.actor_id, actorId));
       if (from) conditions.push(gte(auditLogs.timestamp, new Date(from)));
       if (to) conditions.push(lte(auditLogs.timestamp, new Date(to)));
+
+      if (req.auth!.role === 'developer') {
+        const currentUserId = req.auth!.userId!;
+        const owned = await db
+          .select({ id: services.id })
+          .from(services)
+          .where(eq(services.owner_id, currentUserId));
+        const ownedIds = owned.map((s) => s.id);
+        if (ownedIds.length > 0) {
+          conditions.push(
+            or(
+              eq(auditLogs.actor_id, currentUserId),
+              and(eq(auditLogs.resource_type, 'service'), inArray(auditLogs.resource_id, ownedIds))
+            )
+          );
+        } else {
+          conditions.push(eq(auditLogs.actor_id, currentUserId));
+        }
+      }
 
       const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 

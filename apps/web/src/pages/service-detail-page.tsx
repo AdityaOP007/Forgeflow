@@ -36,10 +36,12 @@ import {
   fetchServiceById,
   fetchServiceCiRuns,
   fetchServiceDeployments,
+  fetchUsers,
   rollbackDeployment,
   syncServiceCiRuns,
   undeployService,
   updateService,
+  updateServiceOwner,
 } from '../lib/api-client';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
@@ -77,6 +79,9 @@ export function ServiceDetailPage() {
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [isDeployDialogOpen, setIsDeployDialogOpen] = useState(false);
   const [isUndeployDialogOpen, setIsUndeployDialogOpen] = useState(false);
+  const [isTransferOwnerDialogOpen, setIsTransferOwnerDialogOpen] = useState(false);
+  const [selectedOwnerId, setSelectedOwnerId] = useState('');
+  const [transferOwnerError, setTransferOwnerError] = useState<string | null>(null);
   const [rollbackTarget, setRollbackTarget] = useState<DeploymentItem | null>(null);
   const [selectedCommitSha, setSelectedCommitSha] = useState('');
   const [deployActionError, setDeployActionError] = useState<string | null>(null);
@@ -111,6 +116,25 @@ export function ServiceDetailPage() {
     queryFn: () => fetchServiceCiRuns(id || ''),
     enabled: Boolean(id),
     refetchInterval: 15000,
+  });
+
+  const { data: members } = useQuery({
+    queryKey: ['users'],
+    queryFn: () => fetchUsers(),
+    enabled: role === 'admin' && isTransferOwnerDialogOpen,
+  });
+
+  const transferOwnerMutation = useMutation({
+    mutationFn: (ownerId: string) => updateServiceOwner(id || '', ownerId),
+    onSuccess: () => {
+      setTransferOwnerError(null);
+      setIsTransferOwnerDialogOpen(false);
+      queryClient.invalidateQueries({ queryKey: ['service', id] });
+      queryClient.invalidateQueries({ queryKey: ['services'] });
+    },
+    onError: (err: Error) => {
+      setTransferOwnerError(err.message);
+    },
   });
 
   // Check edit & delete authorization
@@ -427,6 +451,19 @@ export function ServiceDetailPage() {
                     <User className="h-4 w-4 text-slate-400" />
                     <span>{service.ownerName || 'Unassigned'}</span>
                   </div>
+                  {role === 'admin' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTransferOwnerError(null);
+                        setSelectedOwnerId(service.ownerId || '');
+                        setIsTransferOwnerDialogOpen(true);
+                      }}
+                      className="mt-1.5 text-xs text-indigo-400 hover:text-indigo-300 hover:underline"
+                    >
+                      Transfer ownership
+                    </button>
+                  )}
                 </div>
 
                 <div>
@@ -1133,6 +1170,56 @@ export function ServiceDetailPage() {
               disabled={undeployMutation.isPending}
             >
               {undeployMutation.isPending ? 'Undeploying...' : 'Confirm Undeploy'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Transfer Ownership Confirmation Dialog */}
+      <Dialog open={isTransferOwnerDialogOpen} onOpenChange={setIsTransferOwnerDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Transfer Service Ownership</DialogTitle>
+            <DialogDescription>
+              Select a new owner for{' '}
+              <span className="font-semibold text-white">{service.name}</span>. This action is
+              recorded in the audit log.
+            </DialogDescription>
+          </DialogHeader>
+          {transferOwnerError && (
+            <div className="p-3 bg-rose-500/15 border border-rose-500/30 rounded text-xs text-rose-300">
+              {transferOwnerError}
+            </div>
+          )}
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-slate-300 uppercase">New Owner</label>
+            <Select
+              aria-label="New Owner"
+              value={selectedOwnerId || service.ownerId}
+              onChange={(e) => setSelectedOwnerId(e.target.value)}
+            >
+              {(members ?? []).map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name || m.email} ({m.email}) — {m.role}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setIsTransferOwnerDialogOpen(false)}
+              disabled={transferOwnerMutation.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={transferOwnerMutation.isPending || !(selectedOwnerId || service.ownerId)}
+              onClick={() => transferOwnerMutation.mutate(selectedOwnerId || service.ownerId)}
+            >
+              {transferOwnerMutation.isPending ? 'Transferring...' : 'Confirm Transfer'}
             </Button>
           </DialogFooter>
         </DialogContent>

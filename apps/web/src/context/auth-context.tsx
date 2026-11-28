@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { useAuth, useClerk } from '@clerk/clerk-react';
 import type { UserProfile, UserRole } from '@forgeflow/shared-types';
-import { ApiError, fetchMe, setAuthTokenGetter } from '../lib/api-client';
+import { ApiError, fetchMe, setAuthTokenGetter, setOnUnauthorized } from '../lib/api-client';
 
 export interface AuthContextValue {
   isLoaded: boolean;
@@ -24,8 +24,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [sessionInvalidated, setSessionInvalidated] = useState<boolean>(false);
 
   useEffect(() => {
-    setAuthTokenGetter(() => getToken());
-  }, [getToken]);
+    setAuthTokenGetter((options) => getToken(options?.skipCache ? { skipCache: true } : undefined));
+    setOnUnauthorized(() => {
+      setSessionInvalidated(true);
+      clerkSignOut({ redirectUrl: '/' }).catch(() => {});
+    });
+    return () => setOnUnauthorized(null);
+  }, [getToken, clerkSignOut]);
 
   const loadUser = useCallback(async () => {
     if (!clerkLoaded) return;
