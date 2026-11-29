@@ -7,6 +7,7 @@ Out of scope: import-existing-project flow, more templates or databases, Backsta
 Work ONE checkpoint at a time. After each, show the evidence listed and stop for review.
 
 ## Key design decisions
+
 - Deploy pipeline: render manifests with `helm template` (chart: infrastructure/helm/service-chart), commit them to the gitops repo (one non-force commit per change), wait for Argo CD, then verify the workload (image tag, readiness, HTTP health) as in Phase 3. Rollback = a new Git commit restoring the earlier image (rollback_of semantics unchanged: only the previously current deployment becomes rolled_back; a target whose commit is already running gets 409). Undeploy = a commit removing the directory, then cleanup of the PVC and secrets by label.
 - Secrets never go in Git. The worker creates the database secret and the image pull secret in the target namespace with `kubectl apply -f -` (stdin).
 - Environments: development, staging, production in namespaces forgeflow-dev, forgeflow-staging, forgeflow-production. NodePorts for applications 30080 to 30119 (unique across all environments); Prometheus 30120. All bound to 127.0.0.1.
@@ -16,11 +17,13 @@ Work ONE checkpoint at a time. After each, show the evidence listed and stop for
 - Migration numbers: 0003 is already used (node_port range). The next is 0004.
 
 ## 4B fix (do this first)
+
 1. In infrastructure/kubernetes/gitops/argocd-applicationset.yaml set syncPolicy.automated.selfHeal to false (prune stays true). Re-apply with `pnpm gitops:apply` and show the resulting syncPolicy.
 2. Prove drift stays visible: commit a manual-proof directory (config.json plus a ConfigMap), wait for Synced and Healthy, then change the LIVE ConfigMap with the admin context (`kubectl --context kind-forgeflow -n forgeflow-dev patch configmap manual-proof-config --type merge -p '{"data":{"greeting":"hand-edited"}}'`). After at least 90 seconds the live value must still be "hand-edited" and the Application OutOfSync (not reverted). Then commit the directory deletion and show the Application and ConfigMap gone.
 3. Add AppProject orphanedResources warn: true and the sync option PrunePropagationPolicy=foreground only if the official documentation for this Argo CD version supports them (cite the page); otherwise skip and say so.
 
 ## 4C: the GitOps deploy pipeline
+
 1. Migration 0004: deployments add gitops_commit_sha, argocd_sync_status, argocd_health_status; environments add gitops_revision, argocd_sync_status, argocd_health_status, argocd_message, observed_restarts. Keep helm_revision nullable (legacy).
 2. Replace the deploy steps: preflight (cluster reachable, chart present, GHCR credentials present naming only variable NAMES, CI re-check, image reference validation, gitops repo reachable, Argo CD pods ready, ApplicationSet exists); prepare (database and pull secrets in the TARGET namespace, created once and refreshed as in Phase 3); render (helm template with validated values, no Secret objects; keep chart labels and the commit annotation); commit (one non-force commit writing services/<slug>/<env>/manifests.yaml and config.json {service, environment, namespace, nodePort}; message "deploy <slug>/<env> <short sha>" with trailers ForgeFlow-Workflow and ForgeFlow-Commit; idempotent: if the tree already equals the desired content make no commit and reuse the head; on a conflicting ref update refetch and retry up to 3 times); sync_wait (poll the Application until synced revision equals our gitops commit, sync Synced, health Healthy, operationState Succeeded; on Failed, Degraded or timeout fail with a trimmed, redacted summary of conditions and warning events); verify (image tag, readiness, HTTP health as in Phase 3).
 3. Reduce the helm allowlist to template, lint and version only (remove upgrade, uninstall, status, history, get, list). Update the wrapper tests and the RBAC. Remove the old Helm deploy code.
@@ -31,6 +34,7 @@ Work ONE checkpoint at a time. After each, show the evidence listed and stop for
 8. Real proofs (cluster up, Argo connected, GHCR token present): deploy shop-service to development through ForgeFlow and show the gitops commit (file list and message), the Application Synced and Healthy, and the running image tag equal to the CI commit sha; a committed configuration change (edit replicas to 2 with the GitHub client) applied and shown by ForgeFlow; drift: with the ADMIN context scale the deployment to 0 and show the environment turn drifted or failed, then the sync action restoring it; a failed sync (commit a manifest the AppProject rejects) shown as failed with the message, then reverted; rollback through Git; undeploy with nothing left in the namespace and the Application gone.
 
 ## 4D: environments and approvals
+
 1. Migration: deployment_status gains pending_approval and rejected (state machine: pending_approval to queued, rejected or cancelled; tests; keep a partial unique index so only one pending/queued/in_progress change exists per environment); approvals table (id, deployment_id unique with cascade, requested_by, decided_by, decision pending|approved|rejected, reason, created_at, decided_at).
 2. Generalize environment handling: staging and production environments are created on first use with the right namespace and a free NodePort (30080 to 30119); per-environment deploy, rollback, undeploy and sync; the API and the Deploy dialog accept development, staging or production.
 3. Endpoints: a production change creates a deployment (or undeploy/rollback request) in pending_approval plus an approval row and does NOT create a workflow yet. POST /api/deployments/:id/approve, POST /api/deployments/:id/reject (reason required), cancel by the requester. Approve creates the workflow run and steps and sets queued. GET /api/approvals?status=. Promotion gate: 409 NOT_PROMOTED when the commit has no succeeded staging deployment. Audit every request and decision.
@@ -39,6 +43,7 @@ Work ONE checkpoint at a time. After each, show the evidence listed and stop for
 6. Real proof as the single user: deploy to staging; a production request in pending_approval; approve and the deploy completes; a second request rejected with a reason; the three environments healthy on different ports; the audit rows. The four-eyes rule is shown by tests.
 
 ## 4E: observability
+
 1. Template 1.2.0 (version bump in registry and seed; verify:template extended): a /metrics endpoint with prometheus_client (pinned in requirements and constraints, verified in the Python 3.12 container): counter http_requests_total{method,route,status} and histogram http_request_duration_seconds{method,route}; the route label is the matched route TEMPLATE (never the raw path), unmatched routes use "unmatched"; /metrics and /health* are excluded. Tests in the generated project plus a verify:template step that sends requests and checks /metrics. The chart (bump its version) adds pod annotations prometheus.io/scrape, port and path.
 2. `pnpm k8s:monitoring` (admin context): namespace forgeflow-monitoring, a ServiceAccount with a ClusterRole allowing get, list, watch on pods only, a ConfigMap with the scrape config (kubernetes_sd pod role limited to the three environment namespaces, relabeling on the annotations), a Deployment with a pinned Prometheus image (look up the current stable release and report it), 24 hour retention, emptyDir storage, resource limits, a NodePort Service on 30120. Show the targets API reporting the deployed pod as up.
 3. API: PROMETHEUS_URL (default http://127.0.0.1:30120). GET /api/services/:id/environments/:env/metrics?range=1h|6h|24h returns { available, reason?, stepSeconds, series: requestRateByStatusClass, p95LatencySeconds, errorRatio5xx, latest } built from FIXED PromQL templates with regex-validated label values; response size and time caps; Prometheus unreachable or empty returns available false with a reason, never a 500. GET /api/observability/summary lists every deployed environment with status, restarts, replicas and the latest request rate and error ratio, with honest nulls where nothing is collected.
@@ -46,6 +51,7 @@ Work ONE checkpoint at a time. After each, show the evidence listed and stop for
 5. Real proof: deploy a template 1.2.0 service to development (scaffold a new one if needed), send traffic with a small script (successful requests, 4xx validation errors, a few hundred requests), show the real series from the API with non-zero values and the target up in Prometheus.
 
 ## 4F: web, docs and the demo
+
 1. Observability page: select a service and environment; charts for request rate by status class, p95 latency and 5xx ratio; stats for status, restarts, replicas, last observed; a clear "No metrics yet" empty state and an honest "Prometheus unavailable" state. No fake data. At most one new chart dependency, pinned.
 2. Service detail: cards for development, staging and production with Argo sync and health badges, drifted styling, deployed version, replicas, the Open application link (only http://127.0.0.1 with a port from 30080 to 30119); a Deploy dialog with an environment selector; for production show "Requires approval" and the promotion gate explanation; a Sync action; Rollback and Undeploy with confirmation dialogs.
 3. Approvals page /approvals with Approve and Reject dialogs (reason required for reject); deployment history shows requested by, approved by and the comment; badges for pending approval and rejected.
@@ -54,6 +60,7 @@ Work ONE checkpoint at a time. After each, show the evidence listed and stop for
 6. Docs: README (Phase 4 setup: second GitHub App, gitops repo, Argo CD install, monitoring, ports, RAM needs, the complete local flow); docs/architecture.md (GitOps deploy sequence, approval state machine, observability data path, trust boundaries); docs/threat-model.md (Argo CD scope and the AppProject restrictions, the second GitHub App's least privilege, the worker's RBAC including patch on Applications, the gitops repo as a trust anchor, approvals and the single-user limitation, Prometheus unauthenticated on localhost, secrets never in Git, Secrets readable by the worker in the environment namespaces, no automatic cleanup after failures); runbooks argocd-stuck.md, gitops-repo-recovery.md, rotate-credentials.md (both GitHub App keys, the GHCR token) and cluster-reset.md updated; docs/demo.md (end-to-end demo script: create a service, see repo and CI, promote dev to staging to production with approval, break it and recover, observe metrics).
 
 ## Phase 4 is done when (show proof of each)
+
 - The API runs in local single-user mode with role rules enforced and tested through the injected verifier; authentication is deferred.
 - A deploy is a Git commit that Argo CD applies; a committed configuration change reaches the cluster; drift and failed syncs are visible in ForgeFlow; rollback and undeploy work through Git.
 - Production changes need an approval step, and only commits that succeeded in staging can be promoted; the four-eyes rule is proven by tests.
@@ -61,4 +68,5 @@ Work ONE checkpoint at a time. After each, show the evidence listed and stop for
 - No secrets in Git, responses or logs; the worker's RBAC is verified; all earlier tests still pass; CI is green.
 
 ## Final step (later, not now)
+
 Bring back real authentication from the tag phase-4a-clerk, then turn APPROVAL_DISTINCT_APPROVER on.

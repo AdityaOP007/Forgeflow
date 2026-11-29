@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../../');
 const KIND_CONFIG = path.join(REPO_ROOT, 'infrastructure/kubernetes/kind-config.yaml');
+const COREDNS_MANIFEST = path.join(REPO_ROOT, 'infrastructure/kubernetes/coredns-configmap.yaml');
 const RBAC_MANIFEST = path.join(REPO_ROOT, 'infrastructure/kubernetes/rbac.yaml');
 const WORKER_KUBECONFIG = path.join(REPO_ROOT, 'secrets/worker-kubeconfig.yaml');
 
@@ -74,6 +75,30 @@ async function main() {
   } else {
     console.log(`Kind cluster '${CLUSTER_NAME}' already exists.`);
   }
+
+  console.log('Applying CoreDNS configuration (stale-serving cache)...');
+  execFileSync('kubectl', ['--context', CONTEXT, 'apply', '-f', COREDNS_MANIFEST], {
+    stdio: 'inherit',
+  });
+  execFileSync(
+    'kubectl',
+    ['--context', CONTEXT, '-n', 'kube-system', 'rollout', 'restart', 'deployment/coredns'],
+    { stdio: 'inherit' }
+  );
+  execFileSync(
+    'kubectl',
+    [
+      '--context',
+      CONTEXT,
+      '-n',
+      'kube-system',
+      'rollout',
+      'status',
+      'deployment/coredns',
+      '--timeout=120s',
+    ],
+    { stdio: 'inherit' }
+  );
 
   console.log('Applying namespace and restricted worker RBAC...');
   execFileSync('kubectl', ['--context', CONTEXT, 'apply', '-f', RBAC_MANIFEST], {

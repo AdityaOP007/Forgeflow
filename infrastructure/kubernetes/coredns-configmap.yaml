@@ -1,0 +1,44 @@
+# CoreDNS configuration for the kind cluster "forgeflow" (CoreDNS v1.14.6).
+#
+# Identical to the kind default Corefile except for the cache block:
+#   serve_stale 1h immediate  -> when an entry expires, answer with the stale
+#                                record and refresh it in the background.
+#   prefetch 1 1m 10%         -> refresh records queried at least once a minute
+#                                before they expire.
+# Why: the host's upstream resolver intermittently drops replies, and the
+# forward plugin's read timeout is a static 2s, so lookups of github.com from
+# Argo CD failed with "server misbehaving" and the ApplicationSet controller
+# backed off for 3 minutes each time. Upstream servers are unchanged.
+# Reference: https://coredns.io/plugins/cache/
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coredns
+  namespace: kube-system
+data:
+  Corefile: |
+    .:53 {
+        errors
+        health {
+           lameduck 5s
+        }
+        ready
+        kubernetes cluster.local in-addr.arpa ip6.arpa {
+           pods insecure
+           fallthrough in-addr.arpa ip6.arpa
+           ttl 30
+        }
+        prometheus :9153
+        forward . /etc/resolv.conf {
+           max_concurrent 1000
+        }
+        cache 30 {
+           disable success cluster.local
+           disable denial cluster.local
+           serve_stale 1h immediate
+           prefetch 1 1m 10%
+        }
+        loop
+        reload
+        loadbalance
+    }
