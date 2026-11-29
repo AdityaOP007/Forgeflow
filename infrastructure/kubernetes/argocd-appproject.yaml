@@ -1,0 +1,30 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: forgeflow
+  namespace: argocd
+spec:
+  description: ForgeFlow managed application environments
+  sourceRepos:
+    - https://github.com/forgeflow-aditya/forgeflow-gitops.git
+  destinations:
+    - namespace: forgeflow-dev
+      server: https://kubernetes.default.svc
+    - namespace: forgeflow-staging
+      server: https://kubernetes.default.svc
+    - namespace: forgeflow-production
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: ''
+      kind: ConfigMap
+    - group: ''
+      kind: Service
+    - group: ''
+      kind: PersistentVolumeClaim
+    - group: ''
+      kind: ServiceAccount
+    - group: apps
+      kind: Deployment
+    - group: apps
+      kind: StatefulSet

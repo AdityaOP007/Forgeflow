@@ -2,11 +2,13 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import dotenv from 'dotenv';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../../');
-dotenv.config({ path: path.join(REPO_ROOT, 'apps/api/.env') });
+const envPath = path.join(REPO_ROOT, 'apps/api/.env');
+if (fs.existsSync(envPath)) {
+  process.loadEnvFile(envPath);
+}
 
 const CONTEXT = 'kind-forgeflow';
 const NAMESPACE = 'argocd';

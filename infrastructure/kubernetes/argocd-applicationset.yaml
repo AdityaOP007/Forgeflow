@@ -1,0 +1,37 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: forgeflow-services
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ['missingkey=error']
+  generators:
+    - git:
+        repoURL: https://github.com/forgeflow-aditya/forgeflow-gitops.git
+        revision: HEAD
+        requeueAfterSeconds: 30
+        files:
+          - path: 'services/*/*/config.json'
+  template:
+    metadata:
+      name: '{{.service}}-{{.environment}}'
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io
+    spec:
+      project: forgeflow
+      source:
+        repoURL: https://github.com/forgeflow-aditya/forgeflow-gitops.git
+        targetRevision: HEAD
+        path: '{{.path.path}}'
+        directory:
+          exclude: 'config.json'
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: '{{.namespace}}'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false
