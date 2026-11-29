@@ -17,6 +17,11 @@ import { createDeploymentsRouter } from './modules/deployments/routes.js';
 import { createWebhooksRouter, type WebhooksRouterOptions } from './modules/webhooks/routes.js';
 import { auditRouter } from './modules/audit/routes.js';
 import { createApprovalsRouter } from './modules/approvals/routes.js';
+import {
+  createObservabilityRouter,
+  createServiceMetricsRouter,
+  type ObservabilityRouterOptions,
+} from './modules/observability/routes.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import type { AuthVerifier } from './middleware/types.js';
 
@@ -26,9 +31,17 @@ export interface AppOptions {
   integrations?: IntegrationsRouterOptions;
   services?: ServicesRouterOptions;
   webhooks?: WebhooksRouterOptions;
+  observability?: ObservabilityRouterOptions;
 }
 
-export function createApp({ auth, webOrigin, integrations, services, webhooks }: AppOptions) {
+export function createApp({
+  auth,
+  webOrigin,
+  integrations,
+  services,
+  webhooks,
+  observability,
+}: AppOptions) {
   loadEnv();
   const app = express();
 
@@ -73,8 +86,10 @@ export function createApp({ auth, webOrigin, integrations, services, webhooks }:
   apiRouter.use('/audit-logs', auditRouter);
   apiRouter.use('/templates', templatesRouter);
   apiRouter.use('/services', createServicesRouter(services));
+  apiRouter.use('/services', createServiceMetricsRouter(observability));
   apiRouter.use('/deployments', createDeploymentsRouter());
   apiRouter.use('/approvals', createApprovalsRouter());
+  apiRouter.use('/observability', createObservabilityRouter(observability));
   apiRouter.use('/workflows', workflowsRouter);
   apiRouter.use('/dashboard', dashboardRouter);
   apiRouter.use('/integrations', createIntegrationsRouter(integrations));

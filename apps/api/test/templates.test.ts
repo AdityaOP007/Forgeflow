@@ -35,12 +35,12 @@ afterEach(() => {
 
 describe('Template Registry & Engine — Checkpoint 2B', () => {
   describe('Registry', () => {
-    it('marks python-fastapi as available at version 1.1.0 and node-express as unavailable', () => {
+    it('marks python-fastapi as available at version 1.2.0 and node-express as unavailable', () => {
       const fastapi = getTemplateEntry('python-fastapi');
       expect(fastapi).toEqual({
         slug: 'python-fastapi',
         directory: 'templates/fastapi-service',
-        version: '1.1.0',
+        version: '1.2.0',
         available: true,
       });
       expect(isTemplateAvailable('python-fastapi')).toBe(true);
@@ -54,7 +54,7 @@ describe('Template Registry & Engine — Checkpoint 2B', () => {
   });
 
   describe('Template Engine', () => {
-    it('renders python-fastapi with expected 21 files and substituted tokens', () => {
+    it('renders python-fastapi with expected 23 files and substituted tokens', () => {
       const files = renderTemplate('python-fastapi', {
         serviceName: 'billing-api',
         description: 'Handles billing invoices.',
@@ -73,6 +73,7 @@ describe('Template Registry & Engine — Checkpoint 2B', () => {
         'app/config.py',
         'app/database.py',
         'app/main.py',
+        'app/metrics.py',
         'app/models.py',
         'app/schemas.py',
         'compose.yaml',
@@ -84,6 +85,7 @@ describe('Template Registry & Engine — Checkpoint 2B', () => {
         'tests/conftest.py',
         'tests/test_health.py',
         'tests/test_items.py',
+        'tests/test_metrics.py',
       ]);
 
       const readme = files.find((f) => f.path === 'README.md')!;
@@ -274,7 +276,7 @@ describe('Template Registry & Engine — Checkpoint 2B', () => {
       expect(first).toEqual(second);
     });
 
-    it('seed() idempotently upserts python-fastapi version and sourceLocation to 1.1.0', async () => {
+    it('seed() idempotently upserts python-fastapi version and sourceLocation to 1.2.0', async () => {
       await db
         .update(templates)
         .set({ version: '1.0.0', source_location: 'templates/old-location' })
@@ -286,7 +288,7 @@ describe('Template Registry & Engine — Checkpoint 2B', () => {
       const updated = await db.query.templates.findFirst({
         where: eq(templates.slug, 'python-fastapi'),
       });
-      expect(updated?.version).toBe('1.1.0');
+      expect(updated?.version).toBe('1.2.0');
       expect(updated?.source_location).toBe('templates/fastapi-service');
     });
   });

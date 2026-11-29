@@ -616,3 +616,77 @@ export function isSafeApplicationUrl(url: string | null | undefined): url is str
     return false;
   }
 }
+
+// ─── Observability (Phase 4E) ────────────────────────────────────────
+export const MetricsRange = z.enum(['1h', '6h', '24h']);
+export type MetricsRange = z.infer<typeof MetricsRange>;
+
+export const metricsQuerySchema = z.object({
+  range: MetricsRange.default('1h'),
+});
+export type MetricsQuery = z.infer<typeof metricsQuerySchema>;
+
+/** One sample: unix time in seconds and the value (null where Prometheus had no number). */
+export interface MetricsPoint {
+  timestamp: number;
+  value: number | null;
+}
+
+export const StatusClass = z.enum(['1xx', '2xx', '3xx', '4xx', '5xx']);
+export type StatusClass = z.infer<typeof StatusClass>;
+
+export interface StatusClassSeries {
+  statusClass: StatusClass;
+  points: MetricsPoint[];
+}
+
+export interface ServiceMetricsSeries {
+  /** Requests per second, split by HTTP status class. */
+  requestRateByStatusClass: StatusClassSeries[];
+  /** 95th percentile request duration in seconds. */
+  p95LatencySeconds: MetricsPoint[];
+  /** Share of requests answered with 5xx (0..1). */
+  errorRatio5xx: MetricsPoint[];
+}
+
+export interface ServiceMetricsLatest {
+  requestRate: number | null;
+  p95LatencySeconds: number | null;
+  errorRatio5xx: number | null;
+}
+
+export interface ServiceMetricsResponse {
+  available: boolean;
+  /** Why no data is shown (Prometheus unreachable, nothing collected yet, ...). */
+  reason?: string;
+  serviceId: string;
+  environment: EnvironmentName;
+  range: MetricsRange;
+  stepSeconds: number;
+  series: ServiceMetricsSeries;
+  latest: ServiceMetricsLatest;
+}
+
+export interface ObservabilitySummaryItem {
+  serviceId: string;
+  serviceName: string;
+  serviceSlug: string;
+  environment: EnvironmentName;
+  namespace: string | null;
+  status: EnvironmentStatus;
+  deployedVersion: string | null;
+  replicas: number | null;
+  readyReplicas: number | null;
+  restarts: number | null;
+  lastObservedAt: string | null;
+  /** Requests per second over the last 5 minutes; null when nothing was collected. */
+  requestRate: number | null;
+  /** 5xx share over the last 5 minutes; null when there was no traffic or no data. */
+  errorRatio5xx: number | null;
+}
+
+export interface ObservabilitySummaryResponse {
+  prometheusAvailable: boolean;
+  reason?: string;
+  data: ObservabilitySummaryItem[];
+}

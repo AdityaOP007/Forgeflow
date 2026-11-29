@@ -41,6 +41,9 @@ const envSchema = z.object({
     .regex(/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/)
     .default('argocd'),
   SYNC_POLL_INTERVAL_MS: z.coerce.number().int().min(100).default(5000),
+  // Prometheus HTTP API (Phase 4E). The API only sends fixed query templates to it.
+  PROMETHEUS_URL: z.string().url().default('http://127.0.0.1:30120'),
+  PROMETHEUS_TIMEOUT_MS: z.coerce.number().int().min(100).max(30000).default(5000),
   // Four-eyes rule for production approvals. Off in local single-user mode (one user
   // cannot be two people); turned on when real authentication returns.
   APPROVAL_DISTINCT_APPROVER: z

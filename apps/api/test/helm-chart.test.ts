@@ -173,4 +173,27 @@ describeHelm('Helm service-chart — Checkpoint 3A', () => {
       )
     ).toThrow();
   });
+
+  it('adds prometheus.io scrape annotations to the pod only when metrics.enabled is true (chart 0.3.0)', () => {
+    const chart = execFileSync('helm', ['show', 'chart', CHART_PATH], { encoding: 'utf8' });
+    expect(chart).toContain('version: 0.3.0');
+
+    const off = execFileSync('helm', ['template', 'demo-service', CHART_PATH, ...validSetArgs], {
+      encoding: 'utf8',
+    });
+    expect(off).not.toContain('prometheus.io/');
+
+    const on = execFileSync(
+      'helm',
+      ['template', 'demo-service', CHART_PATH, ...validSetArgs, '--set', 'metrics.enabled=true'],
+      { encoding: 'utf8' }
+    );
+    const deployment = on.split(/^---$/m).find((d) => /^kind: Deployment$/m.test(d))!;
+    const podTemplate = deployment.slice(deployment.indexOf('  template:'));
+    expect(podTemplate).toContain('prometheus.io/scrape: "true"');
+    expect(podTemplate).toContain('prometheus.io/port: "8000"');
+    expect(podTemplate).toContain('prometheus.io/path: "/metrics"');
+    // Only the pod template carries them (Deployment metadata does not).
+    expect(deployment.slice(0, deployment.indexOf('  template:'))).not.toContain('prometheus.io/');
+  });
 });

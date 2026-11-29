@@ -96,6 +96,8 @@ export interface RenderParams {
   commitSha: string;
   replicas?: number;
   chartPath?: string;
+  /** Adds the prometheus.io scrape annotations (services on template 1.2.0+). */
+  metricsEnabled?: boolean;
 }
 
 export class RenderValidationError extends Error {
@@ -120,6 +122,10 @@ export function buildChartValues(params: RenderParams): Record<string, unknown> 
     nodePort: params.nodePort,
     replicas: params.replicas ?? 1,
     commitSha: params.commitSha,
+    metrics: {
+      enabled: params.metricsEnabled ?? false,
+      path: '/metrics',
+    },
     database: {
       enabled: true,
       existingSecret: params.dbSecretName,

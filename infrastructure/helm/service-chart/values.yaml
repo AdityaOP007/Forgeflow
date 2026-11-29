@@ -16,6 +16,11 @@ replicas: 1
 
 commitSha: ''
 
+# Prometheus scrape annotations on the pod (template 1.2.0+ serves /metrics).
+metrics:
+  enabled: false
+  path: /metrics
+
 resources:
   requests:
     cpu: 100m

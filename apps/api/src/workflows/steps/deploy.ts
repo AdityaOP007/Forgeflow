@@ -41,6 +41,7 @@ import {
 } from '../../gitops/paths.js';
 import { createRevisionMatcher, writeGitopsFiles } from '../../gitops/repo.js';
 import { computeEnvironmentStatus } from '../../gitops/status.js';
+import { templateSupportsMetrics } from '../../templates/registry.js';
 import type { Step, StepContext } from '../executor.js';
 
 export const DEPLOY_STEP_DEFINITIONS: ReadonlyArray<{ key: string; name: string }> = [
@@ -420,6 +421,7 @@ export function createDeploySteps(deps: DeployStepsDeps): Step[] {
             nodePort,
             commitSha,
             chartPath: String(ctx.resources.chartPath ?? SERVICE_CHART_PATH),
+            metricsEnabled: templateSupportsMetrics(ctx.service!.template_version),
           },
           ghcr ? [ghcr.token] : []
         );

@@ -23,6 +23,11 @@ spec:
         {{- include "service-chart.labels" . | nindent 8 }}
       annotations:
         forgeflow.io/commit-sha: {{ $commitSha | quote }}
+        {{- if .Values.metrics.enabled }}
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ .Values.port | quote }}
+        prometheus.io/path: {{ .Values.metrics.path | quote }}
+        {{- end }}
     spec:
       {{- if .Values.imagePullSecretName }}
       imagePullSecrets:

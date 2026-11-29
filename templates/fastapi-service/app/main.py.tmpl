@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import Base, engine, get_db
+from app.metrics import MetricsMiddleware, render_latest
 from app.models import Item
 from app.schemas import ItemCreate, ItemResponse, ItemUpdate
 
@@ -20,6 +21,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title=settings.service_name, lifespan=lifespan)
+app.add_middleware(MetricsMiddleware)
 
 DbSession = Annotated[Session, Depends(get_db)]
 
@@ -27,6 +29,12 @@ DbSession = Annotated[Session, Depends(get_db)]
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics() -> Response:
+    body, content_type = render_latest()
+    return Response(content=body, media_type=content_type)
 
 
 @app.get("/health/ready")

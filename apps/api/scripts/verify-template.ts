@@ -80,12 +80,16 @@ async function waitForReady(baseUrl: string, timeoutMs = 30000): Promise<void> {
   throw new Error(`Timed out waiting for ${baseUrl}/health/ready`);
 }
 
+// One pip cache per verification run, shared by the Python checks so packages are downloaded
+// once (fewer chances for a flaky network to break the run); removed at the end.
+const PIP_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'forgeflow-verify-pip-cache-'));
+
 function runPython312Checks(label: string, projectDir: string): void {
   const pyScript = [
     'set -euo pipefail',
     'python --version',
     'python -m venv /tmp/.venv',
-    '/tmp/.venv/bin/pip install --quiet --no-cache-dir --retries 10 --timeout 120 --prefer-binary -c constraints.txt -r requirements.txt -r requirements-dev.txt',
+    '/tmp/.venv/bin/pip install --quiet --cache-dir /pip-cache --retries 10 --timeout 120 --prefer-binary -c constraints.txt -r requirements.txt -r requirements-dev.txt',
     'echo "--- ruff check app tests ---"',
     '/tmp/.venv/bin/ruff check --cache-dir /tmp/.ruff_cache app tests',
     'echo "--- ruff format --check app tests ---"',
@@ -104,6 +108,12 @@ function runPython312Checks(label: string, projectDir: string): void {
       'PYTHONDONTWRITEBYTECODE=1',
       '-v',
       `${projectDir}:/work:ro`,
+      '-v',
+      `${PIP_CACHE_DIR}:/pip-cache`,
+      '--user',
+      `${process.getuid?.() ?? 0}:${process.getgid?.() ?? 0}`,
+      '-e',
+      'HOME=/tmp',
       '-w',
       '/work',
       'python:3.12-slim',
@@ -113,6 +123,97 @@ function runPython312Checks(label: string, projectDir: string): void {
     ],
     projectDir
   );
+}
+
+function sampleValue(metricsText: string, name: string, labels: Record<string, string>): number {
+  const wanted = Object.entries(labels)
+    .map(([k, v]) => `${k}="${v}"`)
+    .sort();
+  for (const line of metricsText.split('\n')) {
+    if (!line.startsWith(`${name}{`)) continue;
+    const close = line.indexOf('} ');
+    if (close < 0) continue;
+    const have = line
+      .slice(name.length + 1, close)
+      .split(/,(?=[a-z_]+=")/)
+      .sort();
+    if (have.length === wanted.length && have.every((l, i) => l === wanted[i])) {
+      return Number(line.slice(close + 2));
+    }
+  }
+  return 0;
+}
+
+async function verifyMetrics(baseUrl: string): Promise<void> {
+  console.log('\n==> /metrics after known traffic');
+  for (let i = 0; i < 5; i++) await fetch(`${baseUrl}/items`);
+  for (let i = 0; i < 3; i++) await fetch(`${baseUrl}/items/999999`);
+  for (let i = 0; i < 2; i++) {
+    await fetch(`${baseUrl}/items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '' }),
+    });
+  }
+  await fetch(`${baseUrl}/does-not-exist/42`);
+  await fetch(`${baseUrl}/health`);
+
+  const res = await fetch(`${baseUrl}/metrics`);
+  const text = await res.text();
+  const contentType = res.headers.get('content-type') ?? '';
+  const checks: Array<[string, boolean]> = [
+    [
+      'GET /metrics returns 200 text/plain',
+      res.status === 200 && contentType.startsWith('text/plain'),
+    ],
+    [
+      'http_requests_total{GET,/items,200} >= 5',
+      sampleValue(text, 'http_requests_total', { method: 'GET', route: '/items', status: '200' }) >=
+        5,
+    ],
+    [
+      'http_requests_total{GET,/items/{item_id},404} == 3',
+      sampleValue(text, 'http_requests_total', {
+        method: 'GET',
+        route: '/items/{item_id}',
+        status: '404',
+      }) === 3,
+    ],
+    [
+      'http_requests_total{POST,/items,422} == 2',
+      sampleValue(text, 'http_requests_total', {
+        method: 'POST',
+        route: '/items',
+        status: '422',
+      }) === 2,
+    ],
+    [
+      'http_requests_total{GET,unmatched,404} == 1',
+      sampleValue(text, 'http_requests_total', {
+        method: 'GET',
+        route: 'unmatched',
+        status: '404',
+      }) === 1,
+    ],
+    [
+      'http_request_duration_seconds_count{GET,/items/{item_id}} == 3',
+      sampleValue(text, 'http_request_duration_seconds_count', {
+        method: 'GET',
+        route: '/items/{item_id}',
+      }) === 3,
+    ],
+    ['no raw path label (999999 absent)', !text.includes('999999')],
+    ['/health and /metrics not measured', !/route="\/(health|metrics)/.test(text)],
+  ];
+  let failed = false;
+  for (const [label, ok] of checks) {
+    console.log(`${ok ? 'PASS' : 'FAIL'}: ${label}`);
+    if (!ok) failed = true;
+  }
+  if (failed) {
+    console.error(text);
+    throw new Error('/metrics verification failed');
+  }
 }
 
 function buildHostileDescription(): string {
@@ -139,11 +240,11 @@ async function main(): Promise<void> {
     const files = renderTemplate('python-fastapi', {
       serviceName: 'smoke-service',
       description: 'Smoke verification service for ForgeFlow FastAPI template.',
-      templateVersion: '1.1.0',
+      templateVersion: '1.2.0',
     });
 
-    if (files.length !== 21) {
-      throw new Error(`Expected 21 rendered files, got ${files.length}`);
+    if (files.length !== 23) {
+      throw new Error(`Expected 23 rendered files, got ${files.length}`);
     }
 
     for (const file of files) {
@@ -182,7 +283,7 @@ async function main(): Promise<void> {
     const hostileFiles = renderTemplate('python-fastapi', {
       serviceName: 'smoke-hostile',
       description: hostileDescription,
-      templateVersion: '1.1.0',
+      templateVersion: '1.2.0',
     });
 
     for (const file of hostileFiles) {
@@ -287,6 +388,9 @@ async function main(): Promise<void> {
     }
     console.log('PASS: GET /items after restart still contains Keyboard (25)');
 
+    // Metrics (template 1.2.0): send known traffic, then check /metrics
+    await verifyMetrics(baseUrl);
+
     console.log('\nALL TEMPLATE VERIFICATION CHECKS PASSED');
   } finally {
     if (composeStarted) {
@@ -314,6 +418,7 @@ async function main(): Promise<void> {
     }
     fs.rmSync(tempDir, { recursive: true, force: true });
     fs.rmSync(hostileDir, { recursive: true, force: true });
+    fs.rmSync(PIP_CACHE_DIR, { recursive: true, force: true });
     console.log(`Cleaned up ${tempDir} and ${hostileDir}`);
   }
 }
