@@ -220,7 +220,7 @@ export async function requestCancel(runId: string) {
           locked_by: null,
         });
 
-        if (run.type === 'deploy' || run.type === 'rollback') {
+        if (run.type === 'deploy' || run.type === 'rollback' || run.type === 'undeploy') {
           await tx
             .update(deployments)
             .set({ status: 'cancelled', completed_at: sql`now()` })
@@ -339,9 +339,11 @@ export async function retry(runId: string) {
         .where(eq(services.id, run.service_id as string));
     }
 
-    // For deploy runs, reset linked failed deployment back to in_progress (if preflight succeeded) or queued
-    if (run.type === 'deploy') {
-      const preflightDone = steps.some((s) => s.key === 'preflight' && s.status === 'succeeded');
+    // For deploy and undeploy runs, reset the linked failed deployment back to in_progress
+    // (if its first step succeeded) or queued
+    if (run.type === 'deploy' || run.type === 'undeploy') {
+      const firstStepKey = run.type === 'deploy' ? 'preflight' : 'validate';
+      const preflightDone = steps.some((s) => s.key === firstStepKey && s.status === 'succeeded');
       await tx
         .update(deployments)
         .set({

@@ -16,6 +16,7 @@ import { workflowsRouter } from './modules/workflows/routes.js';
 import { createDeploymentsRouter } from './modules/deployments/routes.js';
 import { createWebhooksRouter, type WebhooksRouterOptions } from './modules/webhooks/routes.js';
 import { auditRouter } from './modules/audit/routes.js';
+import { createApprovalsRouter } from './modules/approvals/routes.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import type { AuthVerifier } from './middleware/types.js';
 
@@ -73,6 +74,7 @@ export function createApp({ auth, webOrigin, integrations, services, webhooks }:
   apiRouter.use('/templates', templatesRouter);
   apiRouter.use('/services', createServicesRouter(services));
   apiRouter.use('/deployments', createDeploymentsRouter());
+  apiRouter.use('/approvals', createApprovalsRouter());
   apiRouter.use('/workflows', workflowsRouter);
   apiRouter.use('/dashboard', dashboardRouter);
   apiRouter.use('/integrations', createIntegrationsRouter(integrations));

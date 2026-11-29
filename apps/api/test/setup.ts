@@ -9,6 +9,7 @@ import {
   workflowSteps,
   workflowLogs,
   deployments,
+  approvals,
   ciRuns,
   webhookDeliveries,
 } from '../src/db/schema.js';
@@ -82,6 +83,7 @@ export async function cleanTables() {
       `Safety guard: Refusing to clean tables because connected database '${dbName}' does not end with '_test'`
     );
   }
+  await db.delete(approvals);
   await db.delete(deployments);
   await db.delete(ciRuns);
   await db.delete(webhookDeliveries);

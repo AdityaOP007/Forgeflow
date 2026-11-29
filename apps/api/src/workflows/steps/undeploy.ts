@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import { db } from '../../db/client.js';
-import { environments } from '../../db/schema.js';
+import { deployments, environments } from '../../db/schema.js';
+import { transitionDeployment } from '../../deployments/state-machine.js';
 import { secretLabelSelector } from '../../k8s/helm.js';
 import { describeApplication, getApplication } from '../../gitops/argo.js';
 import {
@@ -54,6 +55,26 @@ export function createUndeploySteps(deps: UndeployStepsDeps): Step[] {
         }
         const namespace = env.namespace ?? namespaceForEnvironment(environmentName);
         const { repoBranch } = await gitopsPreflight(deps, namespace, ctx);
+
+        // Undeploy runs since 4D carry the deployment row that records the request.
+        const deploymentId =
+          typeof ctx.input.deploymentId === 'string' ? ctx.input.deploymentId : null;
+        if (deploymentId) {
+          const [dep] = await db
+            .select()
+            .from(deployments)
+            .where(eq(deployments.id, deploymentId))
+            .limit(1);
+          if (!dep || dep.action !== 'undeploy' || dep.environment_id !== env.id) {
+            throw new Error(`Undeploy request '${deploymentId}' not found for this environment`);
+          }
+          if (dep.status === 'queued') {
+            await transitionDeployment(db, dep.id, 'queued', 'in_progress', {
+              started_at: new Date(),
+            });
+          }
+        }
+        await ctx.saveResource('deploymentId', deploymentId);
 
         await ctx.saveResource('environmentId', env.id);
         await ctx.saveResource('environmentName', environmentName);
@@ -174,6 +195,14 @@ export function createUndeploySteps(deps: UndeployStepsDeps): Step[] {
             last_observed_error: null,
           })
           .where(eq(environments.id, environmentId));
+
+        const deploymentId =
+          typeof ctx.resources.deploymentId === 'string' ? ctx.resources.deploymentId : null;
+        if (deploymentId) {
+          await transitionDeployment(db, deploymentId, 'in_progress', 'succeeded', {
+            completed_at: new Date(),
+          });
+        }
 
         await ctx.log('info', 'Cleared environment deployment state');
       },

@@ -6,6 +6,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import {
   updateServiceSchema,
   type UpdateServiceInput,
+  type EnvironmentName,
   type EnvironmentStatus,
 } from '@forgeflow/shared-types';
 import {
@@ -32,6 +33,7 @@ import { useAppAuth } from '../context/auth-context';
 import {
   createDeployment,
   deleteService,
+  fetchApprovalSettings,
   fetchDeployableCommits,
   fetchServiceById,
   fetchServiceCiRuns,
@@ -79,6 +81,7 @@ export function ServiceDetailPage() {
   const [isUndeployDialogOpen, setIsUndeployDialogOpen] = useState(false);
   const [rollbackTarget, setRollbackTarget] = useState<DeploymentItem | null>(null);
   const [selectedCommitSha, setSelectedCommitSha] = useState('');
+  const [deployEnv, setDeployEnv] = useState<EnvironmentName>('development');
   const [deployActionError, setDeployActionError] = useState<string | null>(null);
   const [deployNoopNotice, setDeployNoopNotice] = useState<string | null>(null);
 
@@ -170,10 +173,20 @@ export function ServiceDetailPage() {
     },
   });
 
+  const { data: approvalSettings } = useQuery({
+    queryKey: ['approvalSettings'],
+    queryFn: fetchApprovalSettings,
+    enabled: isDeployDialogOpen,
+    staleTime: 60_000,
+  });
+  const deployNeedsApproval = Boolean(
+    approvalSettings?.approvalRequiredEnvironments.includes(deployEnv)
+  );
+
   const deployMutation = useMutation({
     mutationFn: (commitSha?: string) =>
       createDeployment(id || '', {
-        environment: 'development',
+        environment: deployEnv,
         ...(commitSha ? { commitSha } : {}),
       }),
     onSuccess: (res) => {
@@ -183,6 +196,12 @@ export function ServiceDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['service', id] });
       if (res.noop) {
         setDeployNoopNotice('No change: selected commit is already deployed and healthy.');
+        return;
+      }
+      if (res.status === 'pending_approval') {
+        setDeployNoopNotice(
+          `Requested a ${deployEnv} deploy; it starts once an admin approves it (pending approval).`
+        );
         return;
       }
       setDeployNoopNotice(null);
@@ -210,10 +229,16 @@ export function ServiceDetailPage() {
   });
 
   const rollbackMutation = useMutation({
-    mutationFn: (deploymentId: string) => rollbackDeployment(deploymentId),
+    mutationFn: (dep: DeploymentItem) =>
+      rollbackDeployment(dep.id, { environment: dep.environment ?? 'development' }),
     onSuccess: (res) => {
       setDeployActionError(null);
       queryClient.invalidateQueries({ queryKey: ['serviceDeployments', id] });
+      if (res.status === 'pending_approval') {
+        setRollbackTarget(null);
+        setDeployNoopNotice('Rollback requested; it starts once an admin approves it.');
+        return;
+      }
       navigate(`/workflows/${res.workflowId}`);
     },
     onError: (err: Error & { status?: number }) => {
@@ -242,7 +267,7 @@ export function ServiceDetailPage() {
       setIsUndeployDialogOpen(false);
       queryClient.invalidateQueries({ queryKey: ['serviceDeployments', id] });
       queryClient.invalidateQueries({ queryKey: ['service', id] });
-      navigate(`/workflows/${res.workflowId}`);
+      if (res.workflowId) navigate(`/workflows/${res.workflowId}`);
     },
     onError: (err: Error & { status?: number }) => {
       if (err.status === 409) {
@@ -535,6 +560,7 @@ export function ServiceDetailPage() {
                       onClick={() => {
                         setDeployActionError(null);
                         setSelectedCommitSha('');
+                        setDeployEnv('development');
                         setIsDeployDialogOpen(true);
                       }}
                       className="space-x-1.5"
@@ -647,19 +673,35 @@ export function ServiceDetailPage() {
                   </TableHeader>
                   <TableBody>
                     {deployments.map((dep) => {
+                      const depEnv = service.environments?.find((e) => e.name === dep.environment);
                       const isRunningCommit = Boolean(
-                        devEnv?.deployedImage && devEnv?.deployedCommitSha === dep.commitSha
+                        depEnv?.deployedImage && depEnv?.deployedCommitSha === dep.commitSha
                       );
                       const canRollback =
                         canModify &&
                         !isRunningCommit &&
+                        dep.action !== 'undeploy' &&
                         (dep.status === 'succeeded' || dep.status === 'rolled_back');
                       return (
                         <TableRow key={dep.id}>
                           <TableCell className="font-mono text-xs text-slate-200">
                             <span title={dep.commitSha}>{dep.commitSha.slice(0, 7)}</span>
-                            {dep.rollbackOf && (
-                              <span className="ml-2 text-[11px] text-amber-300">(rollback)</span>
+                            {dep.action !== 'deploy' && (
+                              <span className="ml-2 text-[11px] text-amber-300">
+                                ({dep.action})
+                              </span>
+                            )}
+                            <span className="ml-2 text-[11px] text-slate-500">
+                              {dep.environment}
+                            </span>
+                            {dep.approval && dep.approval.decision !== 'pending' && (
+                              <div
+                                className="text-[11px] text-slate-500 font-sans mt-0.5"
+                                title={dep.approval.reason ?? undefined}
+                              >
+                                {dep.approval.decision} by {dep.approval.decidedByName ?? 'unknown'}
+                                {dep.approval.reason ? `: ${dep.approval.reason}` : ''}
+                              </div>
                             )}
                           </TableCell>
                           <TableCell>
@@ -667,7 +709,7 @@ export function ServiceDetailPage() {
                               variant={
                                 dep.status === 'succeeded'
                                   ? 'healthy'
-                                  : dep.status === 'failed'
+                                  : dep.status === 'failed' || dep.status === 'rejected'
                                     ? 'failed'
                                     : dep.status === 'rolled_back'
                                       ? 'outline'
@@ -984,9 +1026,42 @@ export function ServiceDetailPage() {
             <DialogTitle>Deploy {service.name}</DialogTitle>
             <DialogDescription>
               Select a verified commit with a published GHCR image to deploy to{' '}
-              <span className="font-mono text-slate-200">development</span>.
+              <span className="font-mono text-slate-200">{deployEnv}</span>.
             </DialogDescription>
           </DialogHeader>
+
+          <div className="space-y-2">
+            <label className="text-xs font-semibold text-slate-300 uppercase">Environment</label>
+            <Select
+              aria-label="Environment"
+              value={deployEnv}
+              onChange={(e) => setDeployEnv(e.target.value as EnvironmentName)}
+            >
+              <option value="development">development</option>
+              <option value="staging">staging</option>
+              <option value="production">production (requires approval)</option>
+            </Select>
+          </div>
+
+          {deployNeedsApproval && (
+            <div className="p-3 rounded bg-amber-950/30 border border-amber-500/30 text-xs text-amber-200 space-y-1">
+              <p>
+                <span className="font-semibold">Requires approval.</span> The deploy waits as a
+                pending request until an admin approves it.
+              </p>
+              <p>
+                Promotion gate: only a commit that has a succeeded deployment in{' '}
+                <span className="font-mono">staging</span> can be deployed to production.
+              </p>
+            </div>
+          )}
+
+          {deployNeedsApproval && approvalSettings?.singleUserMode && (
+            <div className="p-3 rounded bg-indigo-950/30 border border-indigo-500/30 text-xs text-indigo-200">
+              Single-user mode: you can approve your own requests; four-eyes enforcement arrives
+              with authentication
+            </div>
+          )}
 
           {deployActionError && (
             <div className="p-3 bg-rose-500/15 border border-rose-500/30 rounded text-xs text-rose-300">
@@ -1059,7 +1134,11 @@ export function ServiceDetailPage() {
                 )
               }
             >
-              {deployMutation.isPending ? 'Deploying...' : 'Start Deploy'}
+              {deployMutation.isPending
+                ? 'Submitting...'
+                : deployNeedsApproval
+                  ? 'Request Approval'
+                  : 'Start Deploy'}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1096,7 +1175,7 @@ export function ServiceDetailPage() {
               disabled={!rollbackTarget || rollbackMutation.isPending}
               onClick={() => {
                 if (rollbackTarget) {
-                  rollbackMutation.mutate(rollbackTarget.id);
+                  rollbackMutation.mutate(rollbackTarget);
                   setRollbackTarget(null);
                 }
               }}

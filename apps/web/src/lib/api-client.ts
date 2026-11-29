@@ -1,4 +1,9 @@
 import type {
+  ApprovalDecisionResponse,
+  ApprovalItem,
+  ApprovalSettingsResponse,
+  EnvironmentName,
+  ListApprovalsQuery,
   HealthResponse,
   UserProfile,
   DashboardSummary,
@@ -284,13 +289,59 @@ export async function rollbackDeployment(
   });
 }
 
-export async function undeployService(serviceId: string): Promise<UndeployServiceResponse> {
+export async function undeployService(
+  serviceId: string,
+  environment: EnvironmentName = 'development'
+): Promise<UndeployServiceResponse> {
   return apiRequest<UndeployServiceResponse>(
-    `/api/services/${serviceId}/environments/development/undeploy`,
+    `/api/services/${serviceId}/environments/${environment}/undeploy`,
     {
       method: 'POST',
     }
   );
+}
+
+export async function fetchApprovals(
+  query?: Partial<ListApprovalsQuery>
+): Promise<PaginatedResponse<ApprovalItem>> {
+  const params = new URLSearchParams();
+  if (query?.page) params.set('page', String(query.page));
+  if (query?.pageSize) params.set('pageSize', String(query.pageSize));
+  if (query?.status) params.set('status', query.status);
+  const qs = params.toString();
+  return apiRequest<PaginatedResponse<ApprovalItem>>(`/api/approvals${qs ? `?${qs}` : ''}`);
+}
+
+export async function fetchApprovalSettings(): Promise<ApprovalSettingsResponse> {
+  return apiRequest<ApprovalSettingsResponse>('/api/approvals/settings');
+}
+
+export async function approveDeployment(
+  deploymentId: string,
+  comment?: string
+): Promise<ApprovalDecisionResponse> {
+  return apiRequest<ApprovalDecisionResponse>(`/api/deployments/${deploymentId}/approve`, {
+    method: 'POST',
+    body: JSON.stringify(comment ? { comment } : {}),
+  });
+}
+
+export async function rejectDeployment(
+  deploymentId: string,
+  reason: string
+): Promise<ApprovalDecisionResponse> {
+  return apiRequest<ApprovalDecisionResponse>(`/api/deployments/${deploymentId}/reject`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export async function cancelDeploymentRequest(
+  deploymentId: string
+): Promise<ApprovalDecisionResponse> {
+  return apiRequest<ApprovalDecisionResponse>(`/api/deployments/${deploymentId}/cancel`, {
+    method: 'POST',
+  });
 }
 
 export async function fetchAuditLogs(

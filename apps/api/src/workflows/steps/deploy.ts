@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { and, desc, eq, ne } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne } from 'drizzle-orm';
 import { PUBLISH_JOB_NAME, type EnvironmentName } from '@forgeflow/shared-types';
 import { db } from '../../db/client.js';
 import { ciRuns, deployments, environments } from '../../db/schema.js';
@@ -631,6 +631,7 @@ export function createDeploySteps(deps: DeployStepsDeps): Step[] {
               and(
                 eq(deployments.environment_id, environmentId),
                 eq(deployments.status, 'succeeded'),
+                inArray(deployments.action, ['deploy', 'rollback']),
                 ne(deployments.id, deploymentId),
                 ne(deployments.id, rollbackOf)
               )

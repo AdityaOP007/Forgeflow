@@ -289,11 +289,14 @@ describe('Deploy, Rollback, Undeploy & Cluster Reconciliation — Checkpoints 3D
       .set('Authorization', 'Bearer viewer-token');
     expect(detail.status).toBe(200);
     expect(Object.keys(detail.body).sort()).toEqual([
+      'action',
+      'approval',
       'argocdHealthStatus',
       'argocdSyncStatus',
       'commitSha',
       'completedAt',
       'createdAt',
+      'environment',
       'environmentId',
       'errorSummary',
       'gitopsCommitSha',
@@ -360,7 +363,7 @@ describe('Deploy, Rollback, Undeploy & Cluster Reconciliation — Checkpoints 3D
       .set('Authorization', 'Bearer dev-owner-token')
       .send();
     expect(undepRes.status).toBe(202);
-    expect(Object.keys(undepRes.body).sort()).toEqual(['status', 'workflowId']);
+    expect(Object.keys(undepRes.body).sort()).toEqual(['deploymentId', 'status', 'workflowId']);
   });
 
   it('assertNoSecrets excludes DB password, GHCR token, and dockerconfigjson from responses, logs, and errors', async () => {

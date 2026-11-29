@@ -1,7 +1,10 @@
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import {
+  approveDeploymentSchema,
   deployServiceSchema,
+  rejectDeploymentSchema,
+  type ApprovalDecisionResponse,
   environmentParamSchema,
   listDeploymentsQuerySchema,
   rollbackDeploymentSchema,
@@ -24,6 +27,11 @@ import {
   triggerSync,
   triggerUndeploy,
 } from './service.js';
+import {
+  approveDeployment,
+  cancelDeploymentRequest,
+  rejectDeployment,
+} from '../approvals/service.js';
 
 interface HttpError extends Error {
   statusCode?: number;
@@ -78,15 +86,25 @@ export function createServiceDeploymentsRouter(): Router {
     }
   );
 
-  // POST /api/services/:id/environments/development/undeploy
+  // POST /api/services/:id/environments/:env/undeploy
   router.post(
-    '/:id/environments/development/undeploy',
+    '/:id/environments/:env/undeploy',
     requireRole('developer', 'admin'),
     async (req: Request, res: Response<UndeployServiceResponse>, next: NextFunction) => {
+      const parsed = environmentParamSchema.safeParse({ env: req.params.env });
+      if (!parsed.success) {
+        res.status(400).json({
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'env must be one of development, staging, production',
+          },
+        } as unknown as UndeployServiceResponse);
+        return;
+      }
       try {
         const result = await triggerUndeploy(
           req.params.id,
-          'development',
+          parsed.data.env,
           req.auth!.userId!,
           req.auth!.role!
         );
@@ -177,6 +195,61 @@ export function createDeploymentsRouter(): Router {
           req.auth!.role!
         );
         res.status(202).json(result);
+      } catch (err) {
+        handleKnownHttpError(err, res, next);
+      }
+    }
+  );
+
+  // POST /api/deployments/:id/approve (admin; starts the workflow)
+  router.post(
+    '/:id/approve',
+    requireRole('admin'),
+    validate(approveDeploymentSchema),
+    async (req: Request, res: Response<ApprovalDecisionResponse>, next: NextFunction) => {
+      try {
+        const result = await approveDeployment(
+          req.params.id,
+          { userId: req.auth!.userId!, role: req.auth!.role! },
+          req.body.comment
+        );
+        res.json(result);
+      } catch (err) {
+        handleKnownHttpError(err, res, next);
+      }
+    }
+  );
+
+  // POST /api/deployments/:id/reject (admin; reason required)
+  router.post(
+    '/:id/reject',
+    requireRole('admin'),
+    validate(rejectDeploymentSchema),
+    async (req: Request, res: Response<ApprovalDecisionResponse>, next: NextFunction) => {
+      try {
+        const result = await rejectDeployment(
+          req.params.id,
+          { userId: req.auth!.userId!, role: req.auth!.role! },
+          req.body.reason
+        );
+        res.json(result);
+      } catch (err) {
+        handleKnownHttpError(err, res, next);
+      }
+    }
+  );
+
+  // POST /api/deployments/:id/cancel (the requester withdraws a pending request)
+  router.post(
+    '/:id/cancel',
+    requireRole('developer', 'admin'),
+    async (req: Request, res: Response<ApprovalDecisionResponse>, next: NextFunction) => {
+      try {
+        const result = await cancelDeploymentRequest(req.params.id, {
+          userId: req.auth!.userId!,
+          role: req.auth!.role!,
+        });
+        res.json(result);
       } catch (err) {
         handleKnownHttpError(err, res, next);
       }

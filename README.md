@@ -4,6 +4,8 @@ ForgeFlow is an Internal Developer Platform (IDP) web portal that empowers engin
 
 ## Current Status
 
+> **Phase 4D (Environments & Approvals)**: development, staging and production environments (namespaces `forgeflow-dev`, `forgeflow-staging`, `forgeflow-production`, each on its own NodePort from 30080-30119). Every production change (deploy, rollback, undeploy) becomes a `pending_approval` request that an admin approves (`POST /api/deployments/:id/approve`) or rejects with a reason (`POST /api/deployments/:id/reject`); the requester can withdraw it (`POST /api/deployments/:id/cancel`); `GET /api/approvals?status=` lists requests. Promotion gate: a production deploy needs the same commit to have succeeded in staging (`409 NOT_PROMOTED`). `APPROVAL_DISTINCT_APPROVER=true` forbids self-approval (`403 SELF_APPROVAL_NOT_ALLOWED`); it defaults to `false` in local single-user mode.
+>
 > **Phase 3 (CI/CD Integration, GHCR Publishing & Local Kubernetes Deployments)**: GitHub Actions CI & `Publish Image` sync, hardened GitHub webhook receiver (`POST /api/webhooks/github`), kind Kubernetes cluster management (`forgeflow-dev`), Helm v4 chart deployments, zero-downtime-style rollbacks, undeploy cleanup, and background cluster/CI reconcilers.
 >
 > **Phase 2 (Service Scaffolding, Workflow Engine & GitHub App Integration)**: Asynchronous workflow queue and worker, template rendering engine (`python-fastapi`), GitHub App integration (`createRepository` + Git Data API commit), 5-step service scaffolding wizard, real-time workflow progress and log streaming, and retry/cancellation controls.
@@ -123,6 +125,7 @@ RECONCILE_INTERVAL_MS=15000
 GITOPS_REPO_NAME=forgeflow-gitops  # Phase 4 (default shown)
 ARGOCD_NAMESPACE=argocd            # Phase 4 (default shown)
 SYNC_POLL_INTERVAL_MS=5000         # Phase 4: Application poll interval (default shown)
+APPROVAL_DISTINCT_APPROVER=false   # Phase 4D: true forbids approving your own production request
 ```
 
 > **Phase 4 (GitOps):** a deploy renders manifests with `helm template` and commits them to

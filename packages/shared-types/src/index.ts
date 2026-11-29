@@ -31,6 +31,8 @@ export const ServiceProvisioningStatus = z.enum(['provisioning', 'ready', 'faile
 export type ServiceProvisioningStatus = z.infer<typeof ServiceProvisioningStatus>;
 
 export const DeploymentStatus = z.enum([
+  'pending_approval',
+  'rejected',
   'queued',
   'in_progress',
   'succeeded',
@@ -39,6 +41,16 @@ export const DeploymentStatus = z.enum([
   'rolled_back',
 ]);
 export type DeploymentStatus = z.infer<typeof DeploymentStatus>;
+
+/** What a deployment row asks for: a new image, a return to an earlier one, or removal. */
+export const DeploymentAction = z.enum(['deploy', 'rollback', 'undeploy']);
+export type DeploymentAction = z.infer<typeof DeploymentAction>;
+
+export const ApprovalDecision = z.enum(['pending', 'approved', 'rejected', 'cancelled']);
+export type ApprovalDecision = z.infer<typeof ApprovalDecision>;
+
+/** Environments whose changes need an approval step. */
+export const APPROVAL_REQUIRED_ENVIRONMENTS: readonly EnvironmentName[] = ['production'];
 
 // ─── Service validation ─────────────────────────────────────────────
 // Lowercase letters, numbers, hyphens; starts with a letter; 3-40 chars.
@@ -306,8 +318,11 @@ export interface DeploymentItem {
   commitSha: string;
   image: string;
   status: DeploymentStatus;
+  action: DeploymentAction;
+  environment: EnvironmentName | null;
   rollbackOf: string | null;
   triggeredBy: string | null;
+  approval: DeploymentApprovalSummary | null;
   helmRevision: number | null;
   gitopsCommitSha: string | null;
   argocdSyncStatus: string | null;
@@ -318,8 +333,20 @@ export interface DeploymentItem {
   createdAt: string;
 }
 
+export interface DeploymentApprovalSummary {
+  id: string;
+  decision: ApprovalDecision;
+  requestedBy: string;
+  requestedByName: string | null;
+  decidedBy: string | null;
+  decidedByName: string | null;
+  reason: string | null;
+  createdAt: string;
+  decidedAt: string | null;
+}
+
 export const deployServiceSchema = z.object({
-  environment: z.literal('development').default('development'),
+  environment: EnvironmentName.default('development'),
   commitSha: z
     .string()
     .regex(/^[0-9a-f]{40}$/, 'commitSha must be a 40-character lowercase hex SHA')
@@ -328,7 +355,7 @@ export const deployServiceSchema = z.object({
 export type DeployServiceInput = z.infer<typeof deployServiceSchema>;
 
 export const rollbackDeploymentSchema = z.object({
-  environment: z.literal('development').default('development'),
+  environment: EnvironmentName.default('development'),
 });
 export type RollbackDeploymentInput = z.infer<typeof rollbackDeploymentSchema>;
 
@@ -344,13 +371,74 @@ export type ListDeploymentsQuery = z.infer<typeof listDeploymentsQuerySchema>;
 export interface DeployServiceResponse {
   deploymentId: string;
   workflowId: string | null;
-  status: 'queued' | 'succeeded';
+  status: 'queued' | 'succeeded' | 'pending_approval';
+  approvalId?: string;
   noop?: boolean;
 }
 
 export interface UndeployServiceResponse {
-  workflowId: string;
-  status: 'queued';
+  deploymentId: string;
+  workflowId: string | null;
+  status: 'queued' | 'pending_approval';
+  approvalId?: string;
+}
+
+// ─── Approvals ───────────────────────────────────────────────────────
+export const approveDeploymentSchema = z.object({
+  comment: z.string().trim().max(500).optional(),
+});
+export type ApproveDeploymentInput = z.infer<typeof approveDeploymentSchema>;
+
+export const rejectDeploymentSchema = z.object({
+  reason: z.string().trim().min(1, 'A reason is required to reject').max(500),
+});
+export type RejectDeploymentInput = z.infer<typeof rejectDeploymentSchema>;
+
+export const listApprovalsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  status: ApprovalDecision.optional(),
+});
+export type ListApprovalsQuery = z.infer<typeof listApprovalsQuerySchema>;
+
+export interface ApprovalItem {
+  id: string;
+  deploymentId: string;
+  serviceId: string;
+  serviceName: string;
+  serviceSlug: string;
+  environment: EnvironmentName;
+  action: DeploymentAction;
+  commitSha: string;
+  image: string;
+  deploymentStatus: DeploymentStatus;
+  workflowRunId: string | null;
+  decision: ApprovalDecision;
+  requestedBy: string;
+  requestedByName: string | null;
+  requestedByEmail: string;
+  decidedBy: string | null;
+  decidedByName: string | null;
+  decidedByEmail: string | null;
+  reason: string | null;
+  createdAt: string;
+  decidedAt: string | null;
+}
+
+export interface ApprovalDecisionResponse {
+  approvalId: string;
+  deploymentId: string;
+  decision: ApprovalDecision;
+  status: DeploymentStatus;
+  workflowId: string | null;
+}
+
+export interface ApprovalSettingsResponse {
+  /** True while ForgeFlow runs as one built-in local user (no authentication). */
+  singleUserMode: boolean;
+  /** APPROVAL_DISTINCT_APPROVER: the requester may not approve their own request. */
+  distinctApproverRequired: boolean;
+  approvalRequiredEnvironments: EnvironmentName[];
 }
 
 export const environmentParamSchema = z.object({

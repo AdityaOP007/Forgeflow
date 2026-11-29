@@ -181,7 +181,7 @@ export async function executeWorkflow(options: ExecuteOptions): Promise<void> {
             { workerId }
           );
 
-          if (run.type === 'deploy' || run.type === 'rollback') {
+          if (run.type === 'deploy' || run.type === 'rollback' || run.type === 'undeploy') {
             await tx
               .update(deployments)
               .set({ status: 'cancelled', completed_at: sql`now()` })
@@ -333,7 +333,7 @@ export async function executeWorkflow(options: ExecuteOptions): Promise<void> {
             { workerId }
           );
 
-          if (run.type === 'deploy' || run.type === 'rollback') {
+          if (run.type === 'deploy' || run.type === 'rollback' || run.type === 'undeploy') {
             await tx
               .update(deployments)
               .set({

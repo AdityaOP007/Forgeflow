@@ -41,6 +41,12 @@ const envSchema = z.object({
     .regex(/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/)
     .default('argocd'),
   SYNC_POLL_INTERVAL_MS: z.coerce.number().int().min(100).default(5000),
+  // Four-eyes rule for production approvals. Off in local single-user mode (one user
+  // cannot be two people); turned on when real authentication returns.
+  APPROVAL_DISTINCT_APPROVER: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
 });
 
 export type Env = z.infer<typeof envSchema>;

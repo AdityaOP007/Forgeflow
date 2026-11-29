@@ -57,12 +57,23 @@ export const workflowStepStatusEnum = pgEnum('workflow_step_status', [
 ]);
 
 export const deploymentStatusEnum = pgEnum('deployment_status', [
+  'pending_approval',
+  'rejected',
   'queued',
   'in_progress',
   'succeeded',
   'failed',
   'cancelled',
   'rolled_back',
+]);
+
+export const deploymentActionEnum = pgEnum('deployment_action', ['deploy', 'rollback', 'undeploy']);
+
+export const approvalDecisionEnum = pgEnum('approval_decision', [
+  'pending',
+  'approved',
+  'rejected',
+  'cancelled',
 ]);
 
 // 1. Users table
@@ -252,6 +263,7 @@ export const deployments = pgTable(
     commit_sha: text('commit_sha').notNull(),
     image: text('image').notNull(),
     status: deploymentStatusEnum('status').default('queued').notNull(),
+    action: deploymentActionEnum('action').default('deploy').notNull(),
     rollback_of: uuid('rollback_of'),
     triggered_by: uuid('triggered_by').references(() => users.id),
     // Legacy (Phase 3 Helm deploys); GitOps deploys leave it null.
@@ -269,12 +281,33 @@ export const deployments = pgTable(
     index('deployments_environment_id_created_at_idx').on(table.environment_id, table.created_at),
     uniqueIndex('deployments_env_active_unique')
       .on(table.environment_id)
-      .where(sql`status IN ('queued', 'in_progress')`),
+      .where(sql`status IN ('pending_approval', 'queued', 'in_progress')`),
     check('deployments_commit_sha_check', sql`${table.commit_sha} ~ '^[0-9a-f]{40}$'`),
   ]
 );
 
-// 10. CI Runs table
+// 10. Approvals table (one per deployment request that needs an approval step)
+export const approvals = pgTable(
+  'approvals',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    deployment_id: uuid('deployment_id')
+      .references(() => deployments.id, { onDelete: 'cascade' })
+      .notNull()
+      .unique(),
+    requested_by: uuid('requested_by')
+      .references(() => users.id)
+      .notNull(),
+    decided_by: uuid('decided_by').references(() => users.id),
+    decision: approvalDecisionEnum('decision').default('pending').notNull(),
+    reason: text('reason'),
+    created_at: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    decided_at: timestamp('decided_at', { withTimezone: true }),
+  },
+  (table) => [index('approvals_decision_created_at_idx').on(table.decision, table.created_at)]
+);
+
+// 11. CI Runs table
 export const ciRuns = pgTable(
   'ci_runs',
   {
@@ -307,7 +340,7 @@ export const ciRuns = pgTable(
   ]
 );
 
-// 11. Webhook Deliveries table
+// 12. Webhook Deliveries table
 export const webhookDeliveries = pgTable('webhook_deliveries', {
   id: uuid('id').defaultRandom().primaryKey(),
   delivery_id: text('delivery_id').unique().notNull(),
@@ -400,6 +433,13 @@ export const deploymentsRelations = relations(deployments, ({ one }) => ({
   triggeredByUser: one(users, {
     fields: [deployments.triggered_by],
     references: [users.id],
+  }),
+}));
+
+export const approvalsRelations = relations(approvals, ({ one }) => ({
+  deployment: one(deployments, {
+    fields: [approvals.deployment_id],
+    references: [deployments.id],
   }),
 }));
 

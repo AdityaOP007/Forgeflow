@@ -5,9 +5,11 @@ import type { db as dbClient } from '../db/client.js';
 
 /**
  * Legal state transitions for Deployment:
+ * - pending_approval -> queued (approved) | rejected | cancelled (by the requester)
  * - queued -> in_progress | cancelled
  * - in_progress -> succeeded | failed | cancelled
  * - succeeded -> rolled_back
+ * - rejected: terminal
  * - failed: terminal
  * - cancelled: terminal
  * - rolled_back: terminal
@@ -15,6 +17,8 @@ import type { db as dbClient } from '../db/client.js';
 export const DEPLOYMENT_TRANSITIONS: Readonly<
   Record<DeploymentStatus, readonly DeploymentStatus[]>
 > = {
+  pending_approval: ['queued', 'rejected', 'cancelled'],
+  rejected: [],
   queued: ['in_progress', 'cancelled'],
   in_progress: ['succeeded', 'failed', 'cancelled'],
   succeeded: ['rolled_back'],
@@ -66,6 +70,7 @@ export function assertDeploymentTransition(from: DeploymentStatus, to: Deploymen
 type DbExecutor = typeof dbClient;
 
 export type DeploymentPatch = Partial<{
+  workflow_run_id: string | null;
   helm_revision: number | null;
   error_summary: string | null;
   started_at: Date | null;

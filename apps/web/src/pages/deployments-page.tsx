@@ -66,6 +66,10 @@ function deploymentBadge(status: DeploymentStatus) {
       );
     case 'rolled_back':
       return <Badge variant="outline">Rolled back</Badge>;
+    case 'pending_approval':
+      return <Badge variant="degraded">Pending approval</Badge>;
+    case 'rejected':
+      return <Badge variant="failed">Rejected</Badge>;
     default:
       return (
         <Badge variant="unknown" className="capitalize">
@@ -104,11 +108,13 @@ export function DeploymentsPage() {
   });
 
   const rollbackMutation = useMutation({
-    mutationFn: (deploymentId: string) => rollbackDeployment(deploymentId),
+    mutationFn: (dep: DeploymentItem) =>
+      rollbackDeployment(dep.id, { environment: dep.environment ?? 'development' }),
     onSuccess: (res) => {
       setRollbackError(null);
       queryClient.invalidateQueries({ queryKey: ['deployments'] });
-      navigate(`/workflows/${res.workflowId}`);
+      setRollbackTarget(null);
+      if (res.workflowId) navigate(`/workflows/${res.workflowId}`);
     },
     onError: (err: Error) => {
       setRollbackError(err.message);
@@ -129,11 +135,13 @@ export function DeploymentsPage() {
     })),
   });
 
-  const runningCommitByServiceId = new Map<string, string>();
+  // Keyed by `${serviceId}:${environment}`
+  const runningCommitByServiceEnv = new Map<string, string>();
   for (const q of serviceDetailQueries) {
-    const devEnv = q.data?.environments?.find((e) => e.name === 'development');
-    if (q.data?.id && devEnv?.deployedImage && devEnv?.deployedCommitSha) {
-      runningCommitByServiceId.set(q.data.id, devEnv.deployedCommitSha);
+    for (const env of q.data?.environments ?? []) {
+      if (q.data?.id && env.deployedImage && env.deployedCommitSha) {
+        runningCommitByServiceEnv.set(`${q.data.id}:${env.name}`, env.deployedCommitSha);
+      }
     }
   }
 
@@ -165,6 +173,8 @@ export function DeploymentsPage() {
             <option value="in_progress">In Progress</option>
             <option value="failed">Failed</option>
             <option value="rolled_back">Rolled Back</option>
+            <option value="pending_approval">Pending Approval</option>
+            <option value="rejected">Rejected</option>
           </Select>
 
           <Select
@@ -242,10 +252,12 @@ export function DeploymentsPage() {
               <TableBody>
                 {data.data.map((dep: DeploymentItem) => {
                   const isRunningCommit =
-                    runningCommitByServiceId.get(dep.serviceId) === dep.commitSha;
+                    runningCommitByServiceEnv.get(`${dep.serviceId}:${dep.environment}`) ===
+                    dep.commitSha;
                   const canRollback =
                     role !== 'viewer' &&
                     !isRunningCommit &&
+                    dep.action !== 'undeploy' &&
                     (dep.status === 'succeeded' || dep.status === 'rolled_back');
                   return (
                     <TableRow key={dep.id}>
@@ -261,13 +273,13 @@ export function DeploymentsPage() {
                         <span className="font-mono text-xs text-slate-200" title={dep.commitSha}>
                           {dep.commitSha.slice(0, 7)}
                         </span>
-                        {dep.rollbackOf && (
-                          <span className="ml-2 text-[11px] text-amber-300">(rollback)</span>
+                        {dep.action !== 'deploy' && (
+                          <span className="ml-2 text-[11px] text-amber-300">({dep.action})</span>
                         )}
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline" className="font-mono text-[11px] text-slate-300">
-                          development
+                          {dep.environment ?? '—'}
                         </Badge>
                       </TableCell>
                       <TableCell className="text-xs text-slate-400 font-mono">
@@ -387,7 +399,7 @@ export function DeploymentsPage() {
               disabled={!rollbackTarget || rollbackMutation.isPending}
               onClick={() => {
                 if (rollbackTarget) {
-                  rollbackMutation.mutate(rollbackTarget.id);
+                  rollbackMutation.mutate(rollbackTarget);
                   setRollbackTarget(null);
                 }
               }}
