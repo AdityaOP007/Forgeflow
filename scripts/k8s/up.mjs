@@ -53,9 +53,18 @@ async function waitForWorkerSecret() {
 }
 
 async function main() {
+  const recreate = process.argv.includes('--recreate');
   console.log('Checking existing kind clusters...');
   const clustersRaw = run('kind', ['get', 'clusters']);
   const clusters = clustersRaw ? clustersRaw.split(/\r?\n/).map((s) => s.trim()) : [];
+
+  if (recreate && clusters.includes(CLUSTER_NAME)) {
+    console.log(`Recreating kind cluster '${CLUSTER_NAME}' (--recreate)...`);
+    execFileSync('kind', ['delete', 'cluster', '--name', CLUSTER_NAME], {
+      stdio: 'inherit',
+    });
+    clusters.splice(clusters.indexOf(CLUSTER_NAME), 1);
+  }
 
   if (!clusters.includes(CLUSTER_NAME)) {
     console.log(`Creating kind cluster '${CLUSTER_NAME}'...`);

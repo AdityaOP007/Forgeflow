@@ -15,40 +15,59 @@ if (!fs.existsSync(WORKER_KUBECONFIG)) {
   process.exit(1);
 }
 
+const ENV_NAMESPACES = ['forgeflow-dev', 'forgeflow-staging', 'forgeflow-production'];
+
 const CHECKS = [
-  // ALLOWED in forgeflow-dev
-  ...['deployments', 'statefulsets', 'services', 'persistentvolumeclaims'].flatMap((resource) =>
-    ['create', 'get', 'list', 'watch', 'delete'].map((verb) => ({
-      verb,
-      resource,
-      namespace: 'forgeflow-dev',
-      expected: 'yes',
-    }))
-  ),
-  ...['secrets'].flatMap((resource) =>
-    ['create', 'get', 'list', 'delete'].map((verb) => ({
-      verb,
-      resource,
-      namespace: 'forgeflow-dev',
-      expected: 'yes',
-    }))
-  ),
-  ...['pods'].flatMap((resource) =>
-    ['get', 'list', 'watch'].map((verb) => ({
-      verb,
-      resource,
-      namespace: 'forgeflow-dev',
-      expected: 'yes',
-    }))
-  ),
-  ...['events'].flatMap((resource) =>
-    ['get', 'list'].map((verb) => ({
-      verb,
-      resource,
-      namespace: 'forgeflow-dev',
-      expected: 'yes',
-    }))
-  ),
+  // ALLOWED in all 3 environment namespaces
+  ...ENV_NAMESPACES.flatMap((ns) => [
+    ...['deployments', 'statefulsets', 'services', 'persistentvolumeclaims'].flatMap((resource) =>
+      ['create', 'get', 'list', 'watch', 'delete'].map((verb) => ({
+        verb,
+        resource,
+        namespace: ns,
+        expected: 'yes',
+      }))
+    ),
+    ...['secrets'].flatMap((resource) =>
+      ['create', 'get', 'list', 'delete'].map((verb) => ({
+        verb,
+        resource,
+        namespace: ns,
+        expected: 'yes',
+      }))
+    ),
+    ...['pods'].flatMap((resource) =>
+      ['get', 'list', 'watch'].map((verb) => ({
+        verb,
+        resource,
+        namespace: ns,
+        expected: 'yes',
+      }))
+    ),
+    ...['events'].flatMap((resource) =>
+      ['get', 'list'].map((verb) => ({
+        verb,
+        resource,
+        namespace: ns,
+        expected: 'yes',
+      }))
+    ),
+  ]),
+  // ALLOWED in argocd: only get, list, watch, patch on applications.argoproj.io
+  ...['get', 'list', 'watch', 'patch'].map((verb) => ({
+    verb,
+    resource: 'applications.argoproj.io',
+    namespace: 'argocd',
+    expected: 'yes',
+  })),
+  // DENIED in argocd
+  { verb: 'create', resource: 'applications.argoproj.io', namespace: 'argocd', expected: 'no' },
+  { verb: 'delete', resource: 'applications.argoproj.io', namespace: 'argocd', expected: 'no' },
+  { verb: 'get', resource: 'applicationsets.argoproj.io', namespace: 'argocd', expected: 'no' },
+  { verb: 'get', resource: 'appprojects.argoproj.io', namespace: 'argocd', expected: 'no' },
+  { verb: 'get', resource: 'secrets', namespace: 'argocd', expected: 'no' },
+  { verb: 'list', resource: 'secrets', namespace: 'argocd', expected: 'no' },
+  { verb: 'get', resource: 'pods', namespace: 'argocd', expected: 'no' },
   // DENIED cluster-wide / other namespaces
   { verb: 'get', resource: 'nodes', namespace: null, expected: 'no' },
   { verb: 'create', resource: 'namespaces', namespace: null, expected: 'no' },
@@ -78,15 +97,19 @@ function canI(verb, resource, namespace) {
 }
 
 let failures = 0;
-console.log('VERB     | RESOURCE                 | NAMESPACE     | EXPECTED | ACTUAL | RESULT');
-console.log('---------+--------------------------+---------------+----------+--------+-------');
+console.log(
+  'VERB     | RESOURCE                      | NAMESPACE             | EXPECTED | ACTUAL | RESULT'
+);
+console.log(
+  '---------+-------------------------------+-----------------------+----------+--------+-------'
+);
 
 for (const c of CHECKS) {
   const actual = canI(c.verb, c.resource, c.namespace);
   const ok = actual === c.expected;
   if (!ok) failures++;
   console.log(
-    `${c.verb.padEnd(8)} | ${c.resource.padEnd(24)} | ${(c.namespace ?? '(cluster)').padEnd(13)} | ${c.expected.padEnd(8)} | ${actual.padEnd(6)} | ${ok ? 'PASS' : 'FAIL'}`
+    `${c.verb.padEnd(8)} | ${c.resource.padEnd(29)} | ${(c.namespace ?? '(cluster)').padEnd(21)} | ${c.expected.padEnd(8)} | ${actual.padEnd(6)} | ${ok ? 'PASS' : 'FAIL'}`
   );
 }
 

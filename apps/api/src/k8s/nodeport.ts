@@ -3,10 +3,10 @@ import { db } from '../db/client.js';
 import { environments } from '../db/schema.js';
 
 export const NODE_PORT_MIN = 30080;
-export const NODE_PORT_MAX = 30089;
+export const NODE_PORT_MAX = 30119;
 
 /**
- * Ensures an environment has an assigned NodePort in [30080, 30089] and matching url.
+ * Ensures an environment has an assigned NodePort in [30080, 30119] and matching url.
  * Reuses an existing assignment if already set.
  */
 export async function allocateEnvironmentNodePort(

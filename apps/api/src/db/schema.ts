@@ -141,7 +141,7 @@ export const environments = pgTable(
     index('environments_service_id_idx').on(table.service_id),
     check(
       'environments_node_port_check',
-      sql`${table.node_port} IS NULL OR (${table.node_port} >= 30080 AND ${table.node_port} <= 30089)`
+      sql`${table.node_port} IS NULL OR (${table.node_port} >= 30080 AND ${table.node_port} <= 30119)`
     ),
   ]
 );

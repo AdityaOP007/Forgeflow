@@ -869,7 +869,7 @@ describe('Deploy, Rollback, Undeploy & Cluster Reconciliation — Checkpoint 3D'
 
   it('allocates NodePorts sequentially, handles concurrent race, and fails on exhaustion', async () => {
     const createdEnvs: string[] = [];
-    for (let i = 0; i < 11; i++) {
+    for (let i = 0; i < 41; i++) {
       const [svc] = await db
         .insert(services)
         .values({
@@ -891,16 +891,16 @@ describe('Deploy, Rollback, Undeploy & Cluster Reconciliation — Checkpoint 3D'
       allocateEnvironmentNodePort(createdEnvs[1]),
     ]);
     expect(r1.nodePort).not.toBe(r2.nodePort);
-    expect([r1.nodePort, r2.nodePort].every((p) => p >= 30080 && p <= 30089)).toBe(true);
+    expect([r1.nodePort, r2.nodePort].every((p) => p >= 30080 && p <= 30119)).toBe(true);
 
-    for (let i = 2; i < 10; i++) {
+    for (let i = 2; i < 40; i++) {
       const alloc = await allocateEnvironmentNodePort(createdEnvs[i]);
       expect(alloc.nodePort).toBeGreaterThanOrEqual(30080);
-      expect(alloc.nodePort).toBeLessThanOrEqual(30089);
+      expect(alloc.nodePort).toBeLessThanOrEqual(30119);
     }
 
-    await expect(allocateEnvironmentNodePort(createdEnvs[10])).rejects.toThrow(
-      /All NodePorts \(30080-30089\) are in use/
+    await expect(allocateEnvironmentNodePort(createdEnvs[40])).rejects.toThrow(
+      /All NodePorts \(30080-30119\) are in use/
     );
   });
 

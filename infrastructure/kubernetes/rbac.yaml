@@ -6,10 +6,40 @@ metadata:
     app.kubernetes.io/managed-by: forgeflow
 ---
 apiVersion: v1
+kind: Namespace
+metadata:
+  name: forgeflow-staging
+  labels:
+    app.kubernetes.io/managed-by: forgeflow
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: forgeflow-production
+  labels:
+    app.kubernetes.io/managed-by: forgeflow
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: argocd
+  labels:
+    app.kubernetes.io/managed-by: forgeflow
+---
+apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: forgeflow-worker
   namespace: forgeflow-dev
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: forgeflow-worker-token
+  namespace: forgeflow-dev
+  annotations:
+    kubernetes.io/service-account.name: forgeflow-worker
+type: kubernetes.io/service-account-token
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -41,11 +71,86 @@ roleRef:
   name: forgeflow-worker-role
   apiGroup: rbac.authorization.k8s.io
 ---
-apiVersion: v1
-kind: Secret
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
 metadata:
-  name: forgeflow-worker-token
-  namespace: forgeflow-dev
-  annotations:
-    kubernetes.io/service-account.name: forgeflow-worker
-type: kubernetes.io/service-account-token
+  name: forgeflow-worker-role
+  namespace: forgeflow-staging
+rules:
+  - apiGroups: ['apps']
+    resources: ['deployments', 'statefulsets', 'replicasets']
+    verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
+  - apiGroups: ['']
+    resources: ['services', 'secrets', 'configmaps', 'persistentvolumeclaims', 'serviceaccounts']
+    verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
+  - apiGroups: ['']
+    resources: ['pods', 'events']
+    verbs: ['get', 'list', 'watch']
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: forgeflow-worker-binding
+  namespace: forgeflow-staging
+subjects:
+  - kind: ServiceAccount
+    name: forgeflow-worker
+    namespace: forgeflow-dev
+roleRef:
+  kind: Role
+  name: forgeflow-worker-role
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: forgeflow-worker-role
+  namespace: forgeflow-production
+rules:
+  - apiGroups: ['apps']
+    resources: ['deployments', 'statefulsets', 'replicasets']
+    verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
+  - apiGroups: ['']
+    resources: ['services', 'secrets', 'configmaps', 'persistentvolumeclaims', 'serviceaccounts']
+    verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
+  - apiGroups: ['']
+    resources: ['pods', 'events']
+    verbs: ['get', 'list', 'watch']
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: forgeflow-worker-binding
+  namespace: forgeflow-production
+subjects:
+  - kind: ServiceAccount
+    name: forgeflow-worker
+    namespace: forgeflow-dev
+roleRef:
+  kind: Role
+  name: forgeflow-worker-role
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: forgeflow-worker-argocd-role
+  namespace: argocd
+rules:
+  - apiGroups: ['argoproj.io']
+    resources: ['applications']
+    verbs: ['get', 'list', 'watch', 'patch']
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: forgeflow-worker-argocd-binding
+  namespace: argocd
+subjects:
+  - kind: ServiceAccount
+    name: forgeflow-worker
+    namespace: forgeflow-dev
+roleRef:
+  kind: Role
+  name: forgeflow-worker-argocd-role
+  apiGroup: rbac.authorization.k8s.io

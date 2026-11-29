@@ -156,14 +156,14 @@ describe('CI Status Sync, Webhook Endpoint & 3C Data Model — Checkpoint 3C', (
       expect(dep2.status).toBe('queued');
     });
 
-    it('enforces environments.node_port range check (30080-30089)', async () => {
+    it('enforces environments.node_port range check (30080-30119)', async () => {
       const { svc } = await createTestService();
 
       await expect(
         db.insert(environments).values({
           service_id: svc.id,
           name: 'staging',
-          node_port: 30090,
+          node_port: 30120,
           status: 'unknown',
         })
       ).rejects.toThrow();

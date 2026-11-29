@@ -1,0 +1,2 @@
+ALTER TABLE "environments" DROP CONSTRAINT "environments_node_port_check";--> statement-breakpoint
+ALTER TABLE "environments" ADD CONSTRAINT "environments_node_port_check" CHECK ("environments"."node_port" IS NULL OR ("environments"."node_port" >= 30080 AND "environments"."node_port" <= 30119));

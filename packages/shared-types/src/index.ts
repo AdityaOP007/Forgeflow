@@ -492,7 +492,7 @@ export function isSafeHttpsUrl(url: string | null | undefined): url is string {
 }
 
 export const ALLOWED_APP_PORT_MIN = 30080;
-export const ALLOWED_APP_PORT_MAX = 30089;
+export const ALLOWED_APP_PORT_MAX = 30119;
 
 export function isSafeApplicationUrl(url: string | null | undefined): url is string {
   if (!url || typeof url !== 'string') return false;

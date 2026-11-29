@@ -44,3 +44,127 @@ nodes:
         hostPort: 30089
         listenAddress: '127.0.0.1'
         protocol: TCP
+      - containerPort: 30090
+        hostPort: 30090
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30091
+        hostPort: 30091
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30092
+        hostPort: 30092
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30093
+        hostPort: 30093
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30094
+        hostPort: 30094
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30095
+        hostPort: 30095
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30096
+        hostPort: 30096
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30097
+        hostPort: 30097
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30098
+        hostPort: 30098
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30099
+        hostPort: 30099
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30100
+        hostPort: 30100
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30101
+        hostPort: 30101
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30102
+        hostPort: 30102
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30103
+        hostPort: 30103
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30104
+        hostPort: 30104
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30105
+        hostPort: 30105
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30106
+        hostPort: 30106
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30107
+        hostPort: 30107
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30108
+        hostPort: 30108
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30109
+        hostPort: 30109
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30110
+        hostPort: 30110
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30111
+        hostPort: 30111
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30112
+        hostPort: 30112
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30113
+        hostPort: 30113
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30114
+        hostPort: 30114
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30115
+        hostPort: 30115
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30116
+        hostPort: 30116
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30117
+        hostPort: 30117
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30118
+        hostPort: 30118
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30119
+        hostPort: 30119
+        listenAddress: '127.0.0.1'
+        protocol: TCP
+      - containerPort: 30120
+        hostPort: 30120
+        listenAddress: '127.0.0.1'
+        protocol: TCP
