@@ -1,5 +1,5 @@
 export type GitHubErrorCode =
-  'NOT_FOUND' | 'PERMISSION_DENIED' | 'NAME_TAKEN' | 'RATE_LIMITED' | 'UPSTREAM_ERROR';
+  'NOT_FOUND' | 'PERMISSION_DENIED' | 'NAME_TAKEN' | 'RATE_LIMITED' | 'UPSTREAM_ERROR' | 'CONFLICT';
 
 export class GitHubError extends Error {
   readonly code: GitHubErrorCode;
@@ -56,6 +56,21 @@ export interface CreateCommitWithFilesInput {
   message: string;
 }
 
+/** A file change: `content: null` deletes the path. */
+export interface GitHubFileChange {
+  path: string;
+  content: string | null;
+}
+
+export interface CommitChangesInput {
+  repo: string;
+  branch: string;
+  /** Parent commit; the branch is moved to the new commit only as a fast-forward of this. */
+  base: GitHubHeadCommit;
+  changes: GitHubFileChange[];
+  message: string;
+}
+
 export interface GitHubCommitResult {
   sha: string;
   url: string;
@@ -97,6 +112,17 @@ export interface GitHubClient {
   deleteRepository(name: string): Promise<void>;
   getHeadCommit(repo: string, branch: string): Promise<GitHubHeadCommit>;
   createCommitWithFiles(input: CreateCommitWithFilesInput): Promise<GitHubCommitResult>;
+  /** Returns the file's UTF-8 content at `ref`, or null if it does not exist. */
+  getFileContent(repo: string, ref: string, filePath: string): Promise<string | null>;
+  /** Lists blob paths under `dirPath` (recursive) at the given commit. */
+  listFiles(repo: string, commitSha: string, dirPath: string): Promise<string[]>;
+  /**
+   * Creates one commit on top of `base` and fast-forwards the branch (never force).
+   * Throws GitHubError CONFLICT when the branch moved since `base`.
+   */
+  commitChanges(input: CommitChangesInput): Promise<GitHubCommitResult>;
+  /** The most recent commit reachable from `ref` that touched `dirPath`, or null. */
+  getLatestCommitForPath(repo: string, ref: string, dirPath: string): Promise<string | null>;
   listWorkflowRuns(repo: string, options?: ListWorkflowRunsOptions): Promise<GitHubWorkflowRun[]>;
   listWorkflowJobs(repo: string, runId: number, runAttempt?: number): Promise<GitHubWorkflowJob[]>;
 }

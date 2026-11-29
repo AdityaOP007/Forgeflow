@@ -225,6 +225,11 @@ export async function getServiceById(id: string): Promise<ServiceDetail | null> 
       observedReadyReplicas: e.observed_ready_replicas,
       lastObservedAt: e.last_observed_at?.toISOString() ?? null,
       lastObservedError: e.last_observed_error,
+      gitopsRevision: e.gitops_revision,
+      argocdSyncStatus: e.argocd_sync_status,
+      argocdHealthStatus: e.argocd_health_status,
+      argocdMessage: e.argocd_message,
+      observedRestarts: e.observed_restarts,
     })),
     workflowRuns: runs.map((w) => ({
       id: w.id,

@@ -6,7 +6,7 @@
 app.kubernetes.io/name: {{ include "service-chart.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/managed-by: forgeflow
-forgeflow.io/environment: development
+forgeflow.io/environment: {{ .Values.environment | default "development" }}
 {{- end -}}
 
 {{- define "service-chart.selectorLabels" -}}

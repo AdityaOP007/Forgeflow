@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import {
   deployServiceSchema,
+  environmentParamSchema,
   listDeploymentsQuerySchema,
   rollbackDeploymentSchema,
   type DeployServiceResponse,
@@ -9,6 +10,7 @@ import {
   type ListDeploymentsQuery,
   type ListDeploymentsResponse,
   type PaginatedResponse,
+  type SyncEnvironmentResponse,
   type UndeployServiceResponse,
 } from '@forgeflow/shared-types';
 import { requireRole } from '../../middleware/requireRole.js';
@@ -19,6 +21,7 @@ import {
   listServiceDeployments,
   triggerDeploy,
   triggerRollbackByDeploymentId,
+  triggerSync,
   triggerUndeploy,
 } from './service.js';
 
@@ -84,6 +87,35 @@ export function createServiceDeploymentsRouter(): Router {
         const result = await triggerUndeploy(
           req.params.id,
           'development',
+          req.auth!.userId!,
+          req.auth!.role!
+        );
+        res.status(202).json(result);
+      } catch (err) {
+        handleKnownHttpError(err, res, next);
+      }
+    }
+  );
+
+  // POST /api/services/:id/environments/:env/sync
+  router.post(
+    '/:id/environments/:env/sync',
+    requireRole('developer', 'admin'),
+    async (req: Request, res: Response<SyncEnvironmentResponse>, next: NextFunction) => {
+      const parsed = environmentParamSchema.safeParse({ env: req.params.env });
+      if (!parsed.success) {
+        res.status(400).json({
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'env must be one of development, staging, production',
+          },
+        } as unknown as SyncEnvironmentResponse);
+        return;
+      }
+      try {
+        const result = await triggerSync(
+          req.params.id,
+          parsed.data.env,
           req.auth!.userId!,
           req.auth!.role!
         );

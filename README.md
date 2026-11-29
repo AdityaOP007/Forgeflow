@@ -108,7 +108,6 @@ WORKER_POLL_MS=1000
 pnpm k8s:doctor        # Verify docker, kind, kubectl, helm, and port availability
 pnpm k8s:up            # Create kind-forgeflow cluster, forgeflow-dev namespace, RBAC, and secrets/worker-kubeconfig.yaml
 pnpm k8s:verify-rbac   # Confirm worker ServiceAccount permissions in forgeflow-dev and denial outside it
-pnpm k8s:smoke         # Optional Helm smoke deployment check
 pnpm k8s:status        # Inspect cluster nodes, pods, and Helm releases
 pnpm k8s:down          # Tear down kind-forgeflow when finished
 ```
@@ -119,10 +118,19 @@ pnpm k8s:down          # Tear down kind-forgeflow when finished
 GHCR_PULL_USERNAME=<github-username>
 GHCR_PULL_TOKEN=<classic-pat-with-read-packages>
 KUBECONFIG_WORKER_PATH=./secrets/worker-kubeconfig.yaml
-K8S_NAMESPACE=forgeflow-dev
-DEPLOY_TIMEOUT_SECONDS=600
+DEPLOY_TIMEOUT_SECONDS=600       # Phase 4: max wait for Argo CD to sync (and to delete on undeploy)
 RECONCILE_INTERVAL_MS=15000
+GITOPS_REPO_NAME=forgeflow-gitops  # Phase 4 (default shown)
+ARGOCD_NAMESPACE=argocd            # Phase 4 (default shown)
+SYNC_POLL_INTERVAL_MS=5000         # Phase 4: Application poll interval (default shown)
 ```
+
+> **Phase 4 (GitOps):** a deploy renders manifests with `helm template` and commits them to
+> `forgeflow-gitops` at `services/<slug>/<env>/`; Argo CD applies them. The worker picks the
+> namespace from the environment (`forgeflow-dev`, `forgeflow-staging`, `forgeflow-production`),
+> so `K8S_NAMESPACE` is no longer used. On a slow network the first deploy of a fresh cluster can
+> exceed 600s (Argo CD retry back-off plus image pulls): raise `DEPLOY_TIMEOUT_SECONDS`, or retry
+> the failed workflow, which resumes at the wait step without a second commit.
 
 3. **Optional GitHub Webhooks** (see [`docs/webhooks-local.md`](docs/webhooks-local.md)):
    Set `GITHUB_WEBHOOK_SECRET` in `apps/api/.env` to receive `workflow_run` / `workflow_job` events at `POST /api/webhooks/github` (or rely on the background CI sync reconciler and manual **Sync CI** button).

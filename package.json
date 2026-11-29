@@ -24,7 +24,6 @@
     "k8s:up": "node scripts/k8s/up.mjs",
     "k8s:down": "node scripts/k8s/down.mjs",
     "k8s:verify-rbac": "node scripts/k8s/verify-rbac.mjs",
-    "k8s:smoke": "pnpm --filter @forgeflow/api exec tsx ../../scripts/k8s/smoke.ts",
     "gitops:install": "node scripts/gitops/install.mjs",
     "gitops:bootstrap": "pnpm --filter @forgeflow/api exec tsx ../../scripts/gitops/bootstrap.ts",
     "gitops:connect": "node scripts/gitops/connect.mjs",

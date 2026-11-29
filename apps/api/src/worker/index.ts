@@ -16,6 +16,7 @@ import { transitionRun } from '../workflows/state-machine.js';
 import { createScaffoldSteps } from '../workflows/steps/scaffold.js';
 import { createDeploySteps, type DeployStepsDeps } from '../workflows/steps/deploy.js';
 import { createUndeploySteps } from '../workflows/steps/undeploy.js';
+import { createSyncSteps } from '../workflows/steps/sync.js';
 import { RealGitHubClient } from '../github/client.js';
 import { RealK8sRunner } from '../k8s/exec.js';
 import { reconcileEnvironments } from '../k8s/reconciler.js';
@@ -50,28 +51,36 @@ registerWorkflowSteps(
   })
 );
 
-function getWorkerK8sRunner(): RealK8sRunner | null {
+/** Restricted worker runner bound to one namespace (an environment namespace or argocd). */
+function getWorkerK8sRunner(namespace: string): RealK8sRunner | null {
   const env = getEnv();
   const rawPath = env.KUBECONFIG_WORKER_PATH ?? 'secrets/worker-kubeconfig.yaml';
   const resolved = path.isAbsolute(rawPath) ? rawPath : path.resolve(repoRoot, rawPath);
   if (!fs.existsSync(resolved)) return null;
-  return new RealK8sRunner({
-    kubeconfigPath: resolved,
-    namespace: env.K8S_NAMESPACE,
-  });
+  return new RealK8sRunner({ kubeconfigPath: resolved, namespace });
 }
 
-const deployDeps: DeployStepsDeps = {
+function getWorkerGitHubClient(): RealGitHubClient | null {
+  const cfg = getGitHubConfig();
+  if (!cfg.configured || !cfg.config) return null;
+  return new RealGitHubClient(cfg.config);
+}
+
+const gitopsDeps = {
   getK8sRunner: getWorkerK8sRunner,
+  getGitHubClient: getWorkerGitHubClient,
+  getGitopsRepo: () => getEnv().GITOPS_REPO_NAME,
+  getArgoNamespace: () => getEnv().ARGOCD_NAMESPACE,
+  getDeployTimeoutSeconds: () => getEnv().DEPLOY_TIMEOUT_SECONDS,
+  getPollIntervalMs: () => getEnv().SYNC_POLL_INTERVAL_MS,
+};
+
+const deployDeps: DeployStepsDeps = {
+  ...gitopsDeps,
   getGhcrCredentials: () => {
     const env = getEnv();
     if (!env.GHCR_PULL_USERNAME || !env.GHCR_PULL_TOKEN) return null;
     return { username: env.GHCR_PULL_USERNAME, token: env.GHCR_PULL_TOKEN };
-  },
-  getGitHubClient: () => {
-    const cfg = getGitHubConfig();
-    if (!cfg.configured || !cfg.config) return null;
-    return new RealGitHubClient(cfg.config);
   },
   getExpectedOrg: () => getGitHubConfig().config?.org ?? null,
   getChartPath: () => {
@@ -79,11 +88,11 @@ const deployDeps: DeployStepsDeps = {
     if (!raw) return path.resolve(repoRoot, 'infrastructure/helm/service-chart');
     return path.isAbsolute(raw) ? raw : path.resolve(repoRoot, raw);
   },
-  getDeployTimeoutSeconds: () => getEnv().DEPLOY_TIMEOUT_SECONDS,
 };
 
 registerWorkflowSteps('deploy', createDeploySteps(deployDeps));
-registerWorkflowSteps('undeploy', createUndeploySteps({ getK8sRunner: getWorkerK8sRunner }));
+registerWorkflowSteps('undeploy', createUndeploySteps(gitopsDeps));
+registerWorkflowSteps('sync', createSyncSteps(gitopsDeps));
 
 export interface WorkerOptions {
   workerId?: string;
@@ -182,27 +191,14 @@ export function createWorker(options: WorkerOptions = {}) {
           }
         }
         void scheduleNextCiSync();
-
-        // Periodic Kubernetes environment reconciliation
-        reconcileTimer = setInterval(async () => {
-          const runner = getWorkerK8sRunner();
-          if (!runner) return;
-          try {
-            await reconcileEnvironments(runner);
-          } catch (err) {
-            console.error(`[Worker ${workerId}] Periodic K8s reconcile failed:`, err);
-          }
-        }, env.RECONCILE_INTERVAL_MS);
       }, Math.round(jitter));
     };
     void scheduleNextCiSync();
 
     // Periodic Kubernetes environment reconciliation
     reconcileTimer = setInterval(async () => {
-      const runner = getWorkerK8sRunner();
-      if (!runner) return;
       try {
-        await reconcileEnvironments(runner);
+        await reconcileEnvironments(gitopsDeps);
       } catch (err) {
         console.error(`[Worker ${workerId}] Periodic K8s reconcile failed:`, err);
       }

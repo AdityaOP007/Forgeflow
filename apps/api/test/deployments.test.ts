@@ -13,20 +13,14 @@ import {
 } from '../src/db/schema.js';
 import { createWorker } from '../src/worker/index.js';
 import { requeueStale } from '../src/workflows/queue.js';
-import { createDeploySteps } from '../src/workflows/steps/deploy.js';
-import { createUndeploySteps } from '../src/workflows/steps/undeploy.js';
-import {
-  ALLOWED_HELM_SUBCOMMANDS,
-  ALLOWED_KUBECTL_VERBS,
-  K8sCommandError,
-} from '../src/k8s/exec.js';
+import { ALLOWED_HELM_SUBCOMMANDS, ALLOWED_KUBECTL_VERBS } from '../src/k8s/exec.js';
 import { allocateEnvironmentNodePort } from '../src/k8s/nodeport.js';
-import { computeEnvironmentObservation, reconcileEnvironments } from '../src/k8s/reconciler.js';
+import { reconcileEnvironments } from '../src/k8s/reconciler.js';
 import { FakeGitHubClient } from './fakes/fake-github-client.js';
 import { FakeK8sRunner } from './fakes/fake-k8s-runner.js';
+import type { FakeAppBehavior } from './fakes/fake-argo-cluster.js';
+import { createGitopsHarness, TEST_GHCR_TOKEN } from './fakes/gitops-harness.js';
 import { cleanTables, seedUsers, testAuthVerifier, testUsers } from './setup.js';
-
-const TEST_GHCR_TOKEN = 'ghp_TestSecretToken1234567890abcdefghijklmnop';
 
 function assertNoSecrets(text: string, extraSecrets: string[] = []): void {
   expect(text).not.toContain(TEST_GHCR_TOKEN);
@@ -39,7 +33,7 @@ function assertNoSecrets(text: string, extraSecrets: string[] = []): void {
   }
 }
 
-describe('Deploy, Rollback, Undeploy & Cluster Reconciliation — Checkpoint 3D', () => {
+describe('Deploy, Rollback, Undeploy & Cluster Reconciliation — Checkpoints 3D/4C (GitOps)', () => {
   beforeEach(async () => {
     await cleanTables();
     await seedUsers();
@@ -187,151 +181,23 @@ describe('Deploy, Rollback, Undeploy & Cluster Reconciliation — Checkpoint 3D'
     opts: {
       healthOk?: boolean;
       ghcrMissing?: boolean;
-      helmFailError?: Error;
       storedSecrets?: Map<string, Record<string, unknown>>;
-      podFailureOnFail?: boolean;
+      behavior?: FakeAppBehavior;
+      onHarness?: (h: ReturnType<typeof createGitopsHarness>) => void;
     } = {}
   ) {
-    let deployedImage = '';
-    let helmRevision = 0;
-    const secrets = opts.storedSecrets ?? new Map<string, Record<string, unknown>>();
-
-    runner.setDefaultKubectl(async (args, execOpts) => {
-      if (args[0] === 'version') {
-        return { stdout: '{"clientVersion":{},"serverVersion":{}}', stderr: '' };
-      }
-      if (args[0] === 'apply' && execOpts?.stdin) {
-        const manifest = JSON.parse(execOpts.stdin) as {
-          kind?: string;
-          metadata?: { name?: string };
-        };
-        if (manifest.kind === 'Secret' && manifest.metadata?.name) {
-          secrets.set(manifest.metadata.name, manifest as unknown as Record<string, unknown>);
-        }
-        return { stdout: 'secret/applied', stderr: '' };
-      }
-      if (args[0] === 'get' && args[1] === 'secret') {
-        const name = args[2];
-        if (!secrets.has(name)) {
-          throw new K8sCommandError('NotFound', 1, '', `secrets "${name}" not found`);
-        }
-        return { stdout: `secret/${name}`, stderr: '' };
-      }
-      if (args[0] === 'get' && args[1] === 'deployment') {
-        return {
-          stdout: JSON.stringify({
-            metadata: { name: 'orders-api' },
-            spec: {
-              replicas: 1,
-              template: { spec: { containers: [{ image: deployedImage }] } },
-            },
-            status: { replicas: 1, readyReplicas: 1 },
-          }),
-          stderr: '',
-        };
-      }
-      if (args[0] === 'get' && args[1] === 'deployments') {
-        return {
-          stdout: JSON.stringify({
-            items: deployedImage
-              ? [
-                  {
-                    metadata: { name: 'orders-api' },
-                    spec: {
-                      replicas: 1,
-                      template: { spec: { containers: [{ image: deployedImage }] } },
-                    },
-                    status: {
-                      replicas: 1,
-                      readyReplicas: opts.podFailureOnFail ? 0 : 1,
-                    },
-                  },
-                ]
-              : [],
-          }),
-          stderr: '',
-        };
-      }
-      if (args[0] === 'get' && args[1] === 'pods') {
-        return {
-          stdout: JSON.stringify({
-            items: opts.podFailureOnFail
-              ? [
-                  {
-                    metadata: { name: 'orders-api-abc' },
-                    status: {
-                      containerStatuses: [
-                        {
-                          state: {
-                            waiting: {
-                              reason: 'ImagePullBackOff',
-                              message: 'unauthorized: invalid token',
-                            },
-                          },
-                        },
-                      ],
-                    },
-                  },
-                ]
-              : [],
-          }),
-          stderr: '',
-        };
-      }
-      return { stdout: '', stderr: '' };
+    const h = createGitopsHarness(gh, {
+      runner,
+      healthOk: opts.healthOk,
+      ghcrMissing: opts.ghcrMissing,
+      storedSecrets: opts.storedSecrets,
     });
-
-    runner.setDefaultHelm(async (args, execOpts) => {
-      if (args[0] === 'version') {
-        return { stdout: 'v4.2.2+gb05881c\n', stderr: '' };
-      }
-      if (args[0] === 'upgrade') {
-        if (opts.helmFailError) {
-          throw opts.helmFailError;
-        }
-        helmRevision++;
-        const values = JSON.parse(execOpts?.stdin ?? '{}') as {
-          image?: { repository?: string; tag?: string };
-        };
-        deployedImage = `${values.image?.repository}:${values.image?.tag}`;
-        return { stdout: '', stderr: '' };
-      }
-      if (args[0] === 'status') {
-        if (helmRevision === 0) {
-          throw new K8sCommandError('NotFound', 1, '', 'Error: release: not found');
-        }
-        return {
-          stdout: JSON.stringify({
-            name: 'orders-api',
-            version: helmRevision,
-            info: { status: 'deployed' },
-          }),
-          stderr: '',
-        };
-      }
-      return { stdout: '', stderr: '' };
-    });
-
-    const deps = {
-      getK8sRunner: () => runner,
-      getGhcrCredentials: () =>
-        opts.ghcrMissing ? null : { username: 'test-user', token: TEST_GHCR_TOKEN },
-      getGitHubClient: () => gh,
-      getExpectedOrg: () => 'forgeflow-test-org',
-      getDeployTimeoutSeconds: () => 300,
-      checkHttp: async () =>
-        opts.healthOk === false ? { ok: false, error: '/health/ready returned 503' } : { ok: true },
-    };
-
-    const map = new Map([
-      ['deploy', createDeploySteps(deps)],
-      ['undeploy', createUndeploySteps({ getK8sRunner: () => runner })],
-    ]);
-
-    return (type: string) => map.get(type) ?? [];
+    if (opts.behavior) h.cluster.setBehavior('orders-api-development', opts.behavior);
+    opts.onHarness?.(h);
+    return h.stepResolver;
   }
 
-  it('happy path: runs all 4 steps, marks deployment succeeded, environment healthy with url and nodePort', async () => {
+  it('happy path: runs all 6 GitOps steps, marks deployment succeeded, environment healthy with url and nodePort', async () => {
     const sha1 = 'a'.repeat(40);
     const { svc } = await seedReadyServiceWithCi(sha1);
     const app = createApp({ auth: testAuthVerifier });
@@ -355,7 +221,10 @@ describe('Deploy, Rollback, Undeploy & Cluster Reconciliation — Checkpoint 3D'
       .from(deployments)
       .where(eq(deployments.id, depRes.body.deploymentId));
     expect(dep.status).toBe('succeeded');
-    expect(dep.helm_revision).toBe(1);
+    expect(dep.helm_revision).toBeNull();
+    expect(dep.gitops_commit_sha).toMatch(/^[0-9a-f]{40}$/);
+    expect(dep.argocd_sync_status).toBe('Synced');
+    expect(dep.argocd_health_status).toBe('Healthy');
 
     const [env] = await db.select().from(environments).where(eq(environments.service_id, svc.id));
     expect(env.status).toBe('healthy');
@@ -420,11 +289,14 @@ describe('Deploy, Rollback, Undeploy & Cluster Reconciliation — Checkpoint 3D'
       .set('Authorization', 'Bearer viewer-token');
     expect(detail.status).toBe(200);
     expect(Object.keys(detail.body).sort()).toEqual([
+      'argocdHealthStatus',
+      'argocdSyncStatus',
       'commitSha',
       'completedAt',
       'createdAt',
       'environmentId',
       'errorSummary',
+      'gitopsCommitSha',
       'helmRevision',
       'id',
       'image',
@@ -623,16 +495,26 @@ describe('Deploy, Rollback, Undeploy & Cluster Reconciliation — Checkpoint 3D'
     expect(pullCalls2).toHaveLength(2);
   });
 
-  it('marks deployment failed with redacted summary on helm failure and observes cluster state', async () => {
+  it('marks deployment failed with redacted summary when the Argo CD sync fails and observes the environment', async () => {
     const sha1 = 'a'.repeat(40);
     const { svc, env } = await seedReadyServiceWithCi(sha1);
     const app = createApp({ auth: testAuthVerifier });
     const runner = new FakeK8sRunner();
     const gh = makeFakeGitHub(sha1);
     const worker = createWorker({
-      workerId: 'worker-helm-fail',
+      workerId: 'worker-sync-fail',
       stepResolver: makeStepResolver(runner, gh, {
-        helmFailError: new Error(`Helm failed with token ${TEST_GHCR_TOKEN}`),
+        behavior: 'fail',
+        onHarness: (h) =>
+          h.cluster.warningEvents.set('forgeflow-dev', [
+            {
+              type: 'Warning',
+              reason: 'Failed',
+              message: `pull failed with token ${TEST_GHCR_TOKEN}`,
+              involvedObject: { kind: 'Pod', name: 'orders-api-abc' },
+              lastTimestamp: '2026-11-29T12:00:00Z',
+            },
+          ]),
       }),
     });
 
@@ -647,15 +529,19 @@ describe('Deploy, Rollback, Undeploy & Cluster Reconciliation — Checkpoint 3D'
       .from(deployments)
       .where(eq(deployments.id, depRes.body.deploymentId));
     expect(failedDep.status).toBe('failed');
+    expect(failedDep.error_summary).toContain('Argo CD sync Failed');
+    expect(failedDep.error_summary).toContain('not permitted in project forgeflow');
     expect(failedDep.error_summary).toContain('[REDACTED_TOKEN]');
     assertNoSecrets(failedDep.error_summary ?? '');
 
-    // Failed first deploy does not leak node_port
     const [envRow] = await db.select().from(environments).where(eq(environments.id, env.id));
-    expect(envRow.node_port).toBeNull();
+    expect(envRow.status).toBe('failed');
+    expect(envRow.argocd_message).toContain('operation=Failed');
+    // The NodePort stays reserved: the committed manifests in Git still use it.
+    expect(envRow.node_port).toBe(30080);
   });
 
-  it('recovers from crash after helm succeeded and before recording via retry without duplicate resources', async () => {
+  it('recovers from crash after the GitOps commit and before recording via retry without a duplicate commit', async () => {
     const sha1 = 'a'.repeat(40);
     const { svc } = await seedReadyServiceWithCi(sha1);
     const app = createApp({ auth: testAuthVerifier });
@@ -676,7 +562,7 @@ describe('Deploy, Rollback, Undeploy & Cluster Reconciliation — Checkpoint 3D'
                 run: async (ctx) => {
                   if (failVerifyOnce) {
                     failVerifyOnce = false;
-                    throw new Error('Simulated crash after helm succeeded');
+                    throw new Error('Simulated crash after Argo CD synced');
                   }
                   return s.run(ctx);
                 },
@@ -704,9 +590,12 @@ describe('Deploy, Rollback, Undeploy & Cluster Reconciliation — Checkpoint 3D'
       .where(eq(workflowRuns.id, depRes.body.workflowId));
     expect(run.status).toBe('succeeded');
 
-    // helm upgrade ran only once (deploy step was skipped on retry)
-    const helmUpgrades = runner.calls.filter((c) => c.tool === 'helm' && c.args[0] === 'upgrade');
-    expect(helmUpgrades).toHaveLength(1);
+    // Exactly one gitops commit (commit step was skipped on retry)
+    const deployCommits = gh
+      .branchCommits('forgeflow-gitops')
+      .filter((c) => c.message.startsWith('deploy orders-api/development'));
+    expect(deployCommits).toHaveLength(1);
+    expect(gh.commitChangesCalls).toHaveLength(1);
   });
 
   it('recovers mid-deploy from stale lock via requeueStale', async () => {
@@ -931,118 +820,6 @@ describe('Deploy, Rollback, Undeploy & Cluster Reconciliation — Checkpoint 3D'
     expect(callList.length).toBeGreaterThanOrEqual(7);
   });
 
-  it('computeEnvironmentObservation table-driven status cases (no drifted)', () => {
-    const img = 'ghcr.io/org/svc:' + 'a'.repeat(40);
-    const otherImg = 'ghcr.io/org/svc:' + 'b'.repeat(40);
-
-    const cases: Array<{
-      name: string;
-      input: Parameters<typeof computeEnvironmentObservation>[0];
-      expectedStatus: string;
-    }> = [
-      {
-        name: 'healthy when desired > 0, ready == desired, image matches',
-        input: {
-          deployedImage: img,
-          deployment: {
-            spec: { replicas: 2, template: { spec: { containers: [{ image: img }] } } },
-            status: { replicas: 2, readyReplicas: 2 },
-          },
-          clusterReachable: true,
-        },
-        expectedStatus: 'healthy',
-      },
-      {
-        name: 'degraded when some but not all replicas ready',
-        input: {
-          deployedImage: img,
-          deployment: {
-            spec: { replicas: 2, template: { spec: { containers: [{ image: img }] } } },
-            status: { replicas: 2, readyReplicas: 1 },
-          },
-          clusterReachable: true,
-        },
-        expectedStatus: 'degraded',
-      },
-      {
-        name: 'degraded when running image differs from deployed_image',
-        input: {
-          deployedImage: img,
-          deployment: {
-            spec: { replicas: 1, template: { spec: { containers: [{ image: otherImg }] } } },
-            status: { replicas: 1, readyReplicas: 1 },
-          },
-          clusterReachable: true,
-        },
-        expectedStatus: 'degraded',
-      },
-      {
-        name: 'failed when ready is 0',
-        input: {
-          deployedImage: img,
-          deployment: {
-            spec: { replicas: 1, template: { spec: { containers: [{ image: img }] } } },
-            status: { replicas: 1, readyReplicas: 0 },
-          },
-          clusterReachable: true,
-        },
-        expectedStatus: 'failed',
-      },
-      {
-        name: 'failed when desired is 0',
-        input: {
-          deployedImage: img,
-          deployment: {
-            spec: { replicas: 0, template: { spec: { containers: [{ image: img }] } } },
-            status: { replicas: 0, readyReplicas: 0 },
-          },
-          clusterReachable: true,
-        },
-        expectedStatus: 'failed',
-      },
-      {
-        name: 'failed on ImagePullBackOff pod',
-        input: {
-          deployedImage: img,
-          deployment: {
-            spec: { replicas: 1, template: { spec: { containers: [{ image: img }] } } },
-            status: { replicas: 1, readyReplicas: 0 },
-          },
-          pods: [
-            {
-              status: {
-                containerStatuses: [
-                  { state: { waiting: { reason: 'ImagePullBackOff', message: 'Back-off' } } },
-                ],
-              },
-            },
-          ],
-          clusterReachable: true,
-        },
-        expectedStatus: 'failed',
-      },
-      {
-        name: 'failed when Deployment missing although image recorded',
-        input: { deployedImage: img, deployment: null, clusterReachable: true },
-        expectedStatus: 'failed',
-      },
-      {
-        name: 'unknown when cluster unreachable',
-        input: {
-          deployedImage: img,
-          deployment: null,
-          clusterReachable: false,
-          reachabilityError: 'ECONNREFUSED',
-        },
-        expectedStatus: 'unknown',
-      },
-    ];
-
-    for (const tc of cases) {
-      expect(computeEnvironmentObservation(tc.input).status, tc.name).toBe(tc.expectedStatus);
-    }
-  });
-
   it('reconcileEnvironments never overwrites healthy status with failed when cluster is unreachable', async () => {
     const sha1 = 'a'.repeat(40);
     const { env } = await seedReadyServiceWithCi(sha1);
@@ -1055,12 +832,10 @@ describe('Deploy, Rollback, Undeploy & Cluster Reconciliation — Checkpoint 3D'
       })
       .where(eq(environments.id, env.id));
 
-    const runner = new FakeK8sRunner();
-    runner.onKubectl(async () => {
-      throw new K8sCommandError('Connection refused', 1, '', 'dial tcp 127.0.0.1:6443: refused');
-    });
+    const h = createGitopsHarness(new FakeGitHubClient({ org: 'forgeflow-test-org' }));
+    h.cluster.clusterReachable = false;
 
-    await reconcileEnvironments(runner);
+    await reconcileEnvironments(h.reconcileDeps);
     const [after] = await db
       .select()
       .from(environments)

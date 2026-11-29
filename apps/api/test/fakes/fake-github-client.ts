@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import {
   GitHubError,
+  type CommitChangesInput,
   type CreateCommitWithFilesInput,
   type CreateRepositoryInput,
   type GitHubClient,
@@ -55,6 +56,9 @@ export class FakeGitHubClient implements GitHubClient {
   private failWithError: Error | null = null;
   private throwAfterCreateError: Error | null = null;
   private failNextCreateCommitError: Error | null = null;
+  private conflictsRemaining = 0;
+  /** Every commitChanges call that reached the fake (including ones that conflicted). */
+  readonly commitChangesCalls: CommitChangesInput[] = [];
 
   constructor(options: FakeGitHubClientOptions = {}) {
     this.org = options.org ?? 'forgeflow-test-org';
@@ -89,11 +93,20 @@ export class FakeGitHubClient implements GitHubClient {
     this.failNextCreateCommitError = err;
   }
 
+  /**
+   * Simulates someone else pushing to the branch right before our next `n` commitChanges
+   * calls update the ref: the branch moves and commitChanges throws CONFLICT.
+   */
+  setConflictOnNextCommits(n: number): void {
+    this.conflictsRemaining = n;
+  }
+
   clearFailureInjection(): void {
     this.failAfterCalls = null;
     this.failWithError = null;
     this.throwAfterCreateError = null;
     this.failNextCreateCommitError = null;
+    this.conflictsRemaining = 0;
   }
 
   private recordCall(): void {
@@ -240,6 +253,107 @@ export class FakeGitHubClient implements GitHubClient {
       sha: newSha,
       url: `https://github.com/${this.org}/${input.repo}/commit/${newSha}`,
     };
+  }
+
+  private findCommit(repo: string, ref: string) {
+    const stored = this.repos.get(repo);
+    if (!stored) {
+      throw new GitHubError('NOT_FOUND', `Repository ${this.org}/${repo} not found`, 404);
+    }
+    const branch = stored.branches.get(ref);
+    if (branch) return branch.commits[branch.commits.length - 1];
+    for (const b of stored.branches.values()) {
+      const c = b.commits.find((x) => x.sha === ref);
+      if (c) return c;
+    }
+    throw new GitHubError('NOT_FOUND', `Ref ${ref} not found in ${repo}`, 404);
+  }
+
+  async getFileContent(repo: string, ref: string, filePath: string): Promise<string | null> {
+    this.recordCall();
+    return this.findCommit(repo, ref).files.get(filePath) ?? null;
+  }
+
+  async listFiles(repo: string, commitSha: string, dirPath: string): Promise<string[]> {
+    this.recordCall();
+    const prefix = dirPath.replace(/\/+$/, '') + '/';
+    return [...this.findCommit(repo, commitSha).files.keys()]
+      .filter((p) => p.startsWith(prefix))
+      .sort();
+  }
+
+  async getLatestCommitForPath(repo: string, ref: string, dirPath: string): Promise<string | null> {
+    this.recordCall();
+    const target = this.findCommit(repo, ref);
+    const prefix = dirPath.replace(/\/+$/, '') + '/';
+    const stored = this.repos.get(repo)!;
+    let commits: Array<{ sha: string; files: Map<string, string> }> = [];
+    for (const b of stored.branches.values()) {
+      if (b.commits.some((c) => c.sha === target.sha)) commits = b.commits;
+    }
+    const idx = commits.findIndex((c) => c.sha === target.sha);
+    const snapshot = (files: Map<string, string>) =>
+      JSON.stringify([...files.entries()].filter(([p]) => p.startsWith(prefix)).sort());
+    for (let i = idx; i >= 0; i--) {
+      const prev = i > 0 ? snapshot(commits[i - 1].files) : '[]';
+      if (snapshot(commits[i].files) !== prev) return commits[i].sha;
+    }
+    return null;
+  }
+
+  async commitChanges(input: CommitChangesInput): Promise<GitHubCommitResult> {
+    this.recordCall();
+    this.commitChangesCalls.push(input);
+    const stored = this.repos.get(input.repo);
+    if (!stored) {
+      throw new GitHubError('NOT_FOUND', `Repository ${this.org}/${input.repo} not found`, 404);
+    }
+    const branchState = stored.branches.get(input.branch);
+    if (!branchState) {
+      throw new GitHubError('NOT_FOUND', `Branch ${input.branch} not found`, 404);
+    }
+    if (this.conflictsRemaining > 0) {
+      this.conflictsRemaining--;
+      // Someone else pushes an unrelated change first.
+      const head = branchState.commits[branchState.commits.length - 1];
+      const files = new Map(head.files);
+      files.set(`unrelated/${this.nextSha().slice(0, 8)}.txt`, 'other change\n');
+      const sha = this.nextSha();
+      const treeSha = this.nextSha();
+      branchState.commits.push({ sha, treeSha, message: 'unrelated push', files });
+      branchState.headSha = sha;
+      branchState.treeSha = treeSha;
+    }
+    const head = branchState.commits[branchState.commits.length - 1];
+    if (head.sha !== input.base.sha) {
+      throw new GitHubError(
+        'CONFLICT',
+        `Branch ${input.branch} moved since ${input.base.sha.slice(0, 7)} (not a fast-forward)`,
+        409
+      );
+    }
+    const files = new Map(head.files);
+    for (const c of input.changes) {
+      if (c.content === null) files.delete(c.path);
+      else files.set(c.path, c.content);
+    }
+    const sha = this.nextSha();
+    const treeSha = this.nextSha();
+    branchState.commits.push({ sha, treeSha, message: input.message, files });
+    branchState.headSha = sha;
+    branchState.treeSha = treeSha;
+    return { sha, url: `https://github.com/${this.org}/${input.repo}/commit/${sha}` };
+  }
+
+  /** Test helper: files at the head of a branch. */
+  headFiles(repo: string, branch = 'main'): Map<string, string> {
+    return new Map(this.findCommit(repo, branch).files);
+  }
+
+  /** Test helper: commits of a branch (oldest first). */
+  branchCommits(repo: string, branch = 'main') {
+    const stored = this.repos.get(repo);
+    return [...(stored?.branches.get(branch)?.commits ?? [])];
   }
 
   /** Seed workflow runs for a repo in tests. */

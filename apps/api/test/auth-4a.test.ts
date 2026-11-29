@@ -341,6 +341,15 @@ describe('Audit Logs, Route Enumeration & Role Matrix', () => {
           adminStatus: [404],
         },
         {
+          method: 'POST',
+          path: '/api/services/:id/environments/:env/sync',
+          unauthStatus: 401,
+          viewerStatus: [403],
+          otherDevStatus: [404],
+          ownerDevStatus: [404],
+          adminStatus: [404],
+        },
+        {
           method: 'GET',
           path: '/api/deployments',
           unauthStatus: 401,
@@ -446,7 +455,7 @@ describe('Audit Logs, Route Enumeration & Role Matrix', () => {
           matrixApp = createApp({ auth: testAuthVerifier });
         }
         reqCount++;
-        const targetPath = spec.path.replace(/:id/g, dummyId);
+        const targetPath = spec.path.replace(/:id/g, dummyId).replace(/:env/g, 'development');
         let req =
           request(matrixApp)[spec.method.toLowerCase() as 'get' | 'post' | 'patch' | 'delete'](
             targetPath

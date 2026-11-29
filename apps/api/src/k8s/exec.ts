@@ -13,22 +13,19 @@ export const ALLOWED_KUBECTL_VERBS = new Set([
   'get',
   'apply',
   'delete',
+  'patch',
   'rollout',
   'auth',
   'version',
 ]);
 
-export const ALLOWED_HELM_SUBCOMMANDS = new Set([
-  'upgrade',
-  'uninstall',
-  'status',
-  'history',
-  'get',
-  'list',
-  'lint',
-  'template',
-  'version',
-]);
+// Phase 4: Helm only renders manifests; Argo CD applies them from Git.
+export const ALLOWED_HELM_SUBCOMMANDS = new Set(['template', 'lint', 'version']);
+
+/** The only resource kubectl patch may target (Argo CD Applications). */
+export const PATCHABLE_RESOURCE = 'applications.argoproj.io';
+const K8S_NAME_REGEX = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
+export const ARGOCD_REFRESH_ANNOTATION = 'argocd.argoproj.io/refresh';
 
 const FORBIDDEN_FLAGS = [
   '--kubeconfig',
@@ -110,6 +107,61 @@ export function validateKubectlArgs(args: string[]): void {
       throw new K8sArgValidationError("kubectl apply must use '-f -' with manifest on stdin");
     }
   }
+  if (verb === 'patch') {
+    validatePatchArgs(args);
+  }
+}
+
+/**
+ * kubectl patch is allowed in exactly one shape:
+ *   patch applications.argoproj.io <name> --type merge -p <json>
+ * where <json> may only set a sync `operation` or the refresh annotation.
+ */
+function validatePatchArgs(args: string[]): void {
+  if (
+    args.length !== 7 ||
+    args[1] !== PATCHABLE_RESOURCE ||
+    !K8S_NAME_REGEX.test(args[2]) ||
+    args[3] !== '--type' ||
+    args[4] !== 'merge' ||
+    args[5] !== '-p'
+  ) {
+    throw new K8sArgValidationError(
+      `kubectl patch is only allowed as 'patch ${PATCHABLE_RESOURCE} <name> --type merge -p <json>'`
+    );
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(args[6]);
+  } catch {
+    throw new K8sArgValidationError('kubectl patch body must be valid JSON');
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new K8sArgValidationError('kubectl patch body must be a JSON object');
+  }
+  const keys = Object.keys(body);
+  const allowedTop = keys.every((k) => k === 'metadata' || k === 'operation');
+  if (keys.length === 0 || !allowedTop) {
+    throw new K8sArgValidationError(
+      "kubectl patch body may only contain 'metadata' or 'operation'"
+    );
+  }
+  const meta = (body as { metadata?: unknown }).metadata;
+  if (meta !== undefined) {
+    const annotations = (meta as { annotations?: unknown })?.annotations;
+    const metaKeys = meta && typeof meta === 'object' ? Object.keys(meta) : [];
+    const annKeys = annotations && typeof annotations === 'object' ? Object.keys(annotations) : [];
+    if (
+      metaKeys.length !== 1 ||
+      metaKeys[0] !== 'annotations' ||
+      annKeys.length !== 1 ||
+      annKeys[0] !== ARGOCD_REFRESH_ANNOTATION
+    ) {
+      throw new K8sArgValidationError(
+        `kubectl patch metadata may only set the '${ARGOCD_REFRESH_ANNOTATION}' annotation`
+      );
+    }
+  }
 }
 
 export function validateHelmArgs(args: string[]): void {
@@ -118,36 +170,6 @@ export function validateHelmArgs(args: string[]): void {
   if (!ALLOWED_HELM_SUBCOMMANDS.has(subcommand)) {
     throw new K8sArgValidationError(`helm subcommand '${subcommand}' is not in the allowlist`);
   }
-}
-
-export function parseHelmMajorVersion(versionOutput: string): number {
-  const match = versionOutput.match(/v?(\d+)\.\d+/);
-  if (!match) {
-    throw new Error(`Unable to parse Helm major version from '${versionOutput.trim()}'`);
-  }
-  return Number(match[1]);
-}
-
-export function helmRollbackFlagForMajor(major: number): '--atomic' | '--rollback-on-failure' {
-  return major >= 4 ? '--rollback-on-failure' : '--atomic';
-}
-
-const helmMajorCache = new WeakMap<K8sRunner, number>();
-
-export async function getHelmMajorVersion(runner: K8sRunner): Promise<number> {
-  const cached = helmMajorCache.get(runner);
-  if (cached !== undefined) return cached;
-  const res = await runner.helm(['version', '--short']);
-  const major = parseHelmMajorVersion(res.stdout);
-  helmMajorCache.set(runner, major);
-  return major;
-}
-
-export async function getHelmRollbackFlag(
-  runner: K8sRunner
-): Promise<'--atomic' | '--rollback-on-failure'> {
-  const major = await getHelmMajorVersion(runner);
-  return helmRollbackFlagForMajor(major);
 }
 
 export interface RealK8sRunnerOptions {

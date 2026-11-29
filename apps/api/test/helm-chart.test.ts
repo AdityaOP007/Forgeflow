@@ -3,6 +3,8 @@ import { execFileSync } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { expect } from 'vitest';
+import { RealK8sRunner } from '../src/k8s/exec.js';
+import { renderServiceManifests } from '../src/k8s/helm.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CHART_PATH = path.resolve(__dirname, '../../../infrastructure/helm/service-chart');
@@ -65,6 +67,37 @@ describeHelm('Helm service-chart — Checkpoint 3A', () => {
     expect(rendered).toContain('forgeflow.io/environment: development');
     expect(rendered).toContain('forgeflow.io/commit-sha:');
     expect(rendered).not.toContain('kind: Secret');
+  });
+
+  it('renderServiceManifests (real helm template via the wrapper) is GitOps-safe and labels the environment (4C)', async () => {
+    const runner = new RealK8sRunner({
+      kubeconfigPath: '/nonexistent/kubeconfig',
+      namespace: 'forgeflow-staging',
+    });
+    const manifests = await renderServiceManifests(runner, {
+      releaseName: 'demo-service',
+      serviceSlug: 'demo-service',
+      environment: 'staging',
+      imageRepository: 'ghcr.io/forgeflow-aditya/demo-service',
+      imageTag: '0123456789abcdef0123456789abcdef01234567',
+      imagePullSecretName: 'demo-service-ghcr-pull',
+      dbSecretName: 'demo-service-db-secret',
+      nodePort: 30085,
+      commitSha: '0123456789abcdef0123456789abcdef01234567',
+      chartPath: CHART_PATH,
+    });
+    expect(manifests).toMatch(/^kind: Deployment$/m);
+    expect(manifests).toMatch(/^kind: StatefulSet$/m);
+    expect(manifests).not.toMatch(/^kind:\s*Secret/m);
+    expect(manifests).toContain('forgeflow.io/environment: staging');
+    expect(manifests).not.toContain('forgeflow.io/environment: development');
+    expect(manifests).toContain('nodePort: 30085');
+    expect(manifests).toContain(
+      'image: "ghcr.io/forgeflow-aditya/demo-service:0123456789abcdef0123456789abcdef01234567"'
+    );
+    expect(manifests).toContain('name: demo-service-db-secret');
+    // helm template does not put a namespace on objects; Argo CD sets the destination.
+    expect(manifests).not.toMatch(/^\s+namespace:/m);
   });
 
   it('fails when required values are missing', () => {

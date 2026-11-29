@@ -7,7 +7,9 @@ import {
   type DeploymentStatus,
   type ListDeploymentsQuery,
   type PaginatedResponse,
+  type EnvironmentName,
   type RollbackDeploymentInput,
+  type SyncEnvironmentResponse,
   type UndeployServiceResponse,
 } from '@forgeflow/shared-types';
 import { db } from '../../db/client.js';
@@ -15,6 +17,8 @@ import { ciRuns, deployments, environments, services } from '../../db/schema.js'
 import { enqueue } from '../../workflows/queue.js';
 import { DEPLOY_STEP_DEFINITIONS } from '../../workflows/steps/deploy.js';
 import { UNDEPLOY_STEP_DEFINITIONS } from '../../workflows/steps/undeploy.js';
+import { SYNC_STEP_DEFINITIONS } from '../../workflows/steps/sync.js';
+import { namespaceForEnvironment } from '../../gitops/paths.js';
 import { listDeployableCommits, parseGitHubRepoUrl } from '../ci/service.js';
 import { writeAuditLog } from '../services/service.js';
 
@@ -47,6 +51,9 @@ export function serializeDeployment(row: typeof deployments.$inferSelect): Deplo
     rollbackOf: row.rollback_of,
     triggeredBy: row.triggered_by,
     helmRevision: row.helm_revision,
+    gitopsCommitSha: row.gitops_commit_sha,
+    argocdSyncStatus: row.argocd_sync_status,
+    argocdHealthStatus: row.argocd_health_status,
     errorSummary: row.error_summary,
     startedAt: row.started_at?.toISOString() ?? null,
     completedAt: row.completed_at?.toISOString() ?? null,
@@ -83,7 +90,7 @@ async function ensureServiceAndEnv(
         service_id: serviceId,
         name: envName,
         cluster: 'kind-forgeflow',
-        namespace: 'forgeflow-dev',
+        namespace: namespaceForEnvironment(envName),
         status: 'unknown',
       })
       .returning();
@@ -498,4 +505,60 @@ export async function triggerUndeploy(
     workflowId: run.id,
     status: 'queued',
   };
+}
+
+export async function triggerSync(
+  serviceId: string,
+  environmentName: EnvironmentName,
+  actorId: string,
+  actorRole: string
+): Promise<SyncEnvironmentResponse> {
+  const [svc] = await db.select().from(services).where(eq(services.id, serviceId)).limit(1);
+  if (!svc) {
+    throw httpError(404, 'NOT_FOUND', 'Service not found');
+  }
+  assertServiceOwnerOrAdmin(svc, actorId, actorRole);
+
+  const [env] = await db
+    .select()
+    .from(environments)
+    .where(and(eq(environments.service_id, serviceId), eq(environments.name, environmentName)))
+    .limit(1);
+  if (!env || !env.deployed_commit_sha) {
+    throw httpError(
+      409,
+      'NOT_DEPLOYED',
+      `'${svc.name}' has nothing deployed in '${environmentName}' to sync`
+    );
+  }
+
+  const active = await db
+    .select({ id: deployments.id })
+    .from(deployments)
+    .where(
+      and(
+        eq(deployments.environment_id, env.id),
+        inArray(deployments.status, ['queued', 'in_progress'])
+      )
+    )
+    .limit(1);
+  if (active.length > 0) {
+    throw httpError(
+      409,
+      'DEPLOYMENT_IN_PROGRESS',
+      `Cannot sync '${svc.name}' while a deployment is queued or in progress`
+    );
+  }
+
+  const { run } = await enqueue({
+    serviceId,
+    type: 'sync',
+    input: { environment: environmentName },
+    steps: [...SYNC_STEP_DEFINITIONS],
+    createdBy: actorId,
+  });
+
+  await writeAuditLog(actorId, 'service.sync', 'environment', env.id);
+
+  return { workflowId: run.id, status: 'queued' };
 }

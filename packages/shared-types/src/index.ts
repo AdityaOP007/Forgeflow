@@ -240,6 +240,11 @@ export interface EnvironmentItem {
   observedReadyReplicas?: number | null;
   lastObservedAt?: string | null;
   lastObservedError?: string | null;
+  gitopsRevision?: string | null;
+  argocdSyncStatus?: string | null;
+  argocdHealthStatus?: string | null;
+  argocdMessage?: string | null;
+  observedRestarts?: number | null;
 }
 
 // ─── CI Runs & Deployments ───────────────────────────────────────────
@@ -304,6 +309,9 @@ export interface DeploymentItem {
   rollbackOf: string | null;
   triggeredBy: string | null;
   helmRevision: number | null;
+  gitopsCommitSha: string | null;
+  argocdSyncStatus: string | null;
+  argocdHealthStatus: string | null;
   errorSummary: string | null;
   startedAt: string | null;
   completedAt: string | null;
@@ -341,6 +349,16 @@ export interface DeployServiceResponse {
 }
 
 export interface UndeployServiceResponse {
+  workflowId: string;
+  status: 'queued';
+}
+
+export const environmentParamSchema = z.object({
+  env: EnvironmentName,
+});
+export type EnvironmentParam = z.infer<typeof environmentParamSchema>;
+
+export interface SyncEnvironmentResponse {
   workflowId: string;
   status: 'queued';
 }
@@ -413,7 +431,7 @@ export interface PaginatedResponse<T> {
 }
 
 // ─── Workflows API ───────────────────────────────────────────────────
-export const WorkflowType = z.enum(['scaffold', 'deploy', 'undeploy']);
+export const WorkflowType = z.enum(['scaffold', 'deploy', 'undeploy', 'sync']);
 export type WorkflowType = z.infer<typeof WorkflowType>;
 
 export const listWorkflowsQuerySchema = z.object({

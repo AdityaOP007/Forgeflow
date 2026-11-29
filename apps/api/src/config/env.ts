@@ -32,6 +32,15 @@ const envSchema = z.object({
   K8S_NAMESPACE: z.string().min(1).default('forgeflow-dev'),
   GHCR_PULL_USERNAME: optionalNonEmptyString,
   GHCR_PULL_TOKEN: optionalNonEmptyString,
+  GITOPS_REPO_NAME: z
+    .string()
+    .regex(/^[A-Za-z0-9._-]{1,100}$/)
+    .default('forgeflow-gitops'),
+  ARGOCD_NAMESPACE: z
+    .string()
+    .regex(/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/)
+    .default('argocd'),
+  SYNC_POLL_INTERVAL_MS: z.coerce.number().int().min(100).default(5000),
 });
 
 export type Env = z.infer<typeof envSchema>;

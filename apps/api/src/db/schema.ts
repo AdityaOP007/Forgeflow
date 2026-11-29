@@ -135,6 +135,11 @@ export const environments = pgTable(
     observed_ready_replicas: integer('observed_ready_replicas'),
     last_observed_at: timestamp('last_observed_at', { withTimezone: true }),
     last_observed_error: text('last_observed_error'),
+    gitops_revision: text('gitops_revision'),
+    argocd_sync_status: text('argocd_sync_status'),
+    argocd_health_status: text('argocd_health_status'),
+    argocd_message: text('argocd_message'),
+    observed_restarts: integer('observed_restarts'),
   },
   (table) => [
     unique('environments_service_name_unique').on(table.service_id, table.name),
@@ -249,7 +254,11 @@ export const deployments = pgTable(
     status: deploymentStatusEnum('status').default('queued').notNull(),
     rollback_of: uuid('rollback_of'),
     triggered_by: uuid('triggered_by').references(() => users.id),
+    // Legacy (Phase 3 Helm deploys); GitOps deploys leave it null.
     helm_revision: integer('helm_revision'),
+    gitops_commit_sha: text('gitops_commit_sha'),
+    argocd_sync_status: text('argocd_sync_status'),
+    argocd_health_status: text('argocd_health_status'),
     error_summary: text('error_summary'),
     started_at: timestamp('started_at', { withTimezone: true }),
     completed_at: timestamp('completed_at', { withTimezone: true }),

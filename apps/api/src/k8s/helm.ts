@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { getHelmRollbackFlag, K8sCommandError, type K8sRunner } from './exec.js';
+import { K8sCommandError, type K8sRunner } from './exec.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const SERVICE_CHART_PATH = path.resolve(
@@ -9,42 +9,23 @@ export const SERVICE_CHART_PATH = path.resolve(
   '../../../../infrastructure/helm/service-chart'
 );
 
-export interface HelmReleaseStatus {
-  exists: boolean;
-  revision: number | null;
-  status: string | null;
-}
-
-export function parseHelmStatusJson(stdout: string): HelmReleaseStatus {
-  const parsed = JSON.parse(stdout) as {
-    version?: number;
-    info?: { status?: string };
-  };
+/** Labels put on worker-created Secrets so undeploy can find and delete them by label. */
+export function secretLabels(serviceSlug: string): Record<string, string> {
   return {
-    exists: true,
-    revision: typeof parsed.version === 'number' ? parsed.version : null,
-    status: parsed.info?.status ?? null,
+    'app.kubernetes.io/instance': serviceSlug,
+    'app.kubernetes.io/managed-by': 'forgeflow',
+    'forgeflow.io/secret': 'true',
   };
 }
 
-export async function getHelmReleaseStatus(
-  runner: K8sRunner,
-  releaseName: string
-): Promise<HelmReleaseStatus> {
-  try {
-    const res = await runner.helm(['status', releaseName, '-o', 'json']);
-    return parseHelmStatusJson(res.stdout);
-  } catch (err) {
-    if (err instanceof K8sCommandError && /not found/i.test(err.stderr + ' ' + err.message)) {
-      return { exists: false, revision: null, status: null };
-    }
-    throw err;
-  }
+export function secretLabelSelector(serviceSlug: string): string {
+  return `app.kubernetes.io/instance=${serviceSlug},forgeflow.io/secret=true`;
 }
 
 export async function ensureGhcrPullSecret(
   runner: K8sRunner,
   secretName: string,
+  serviceSlug: string,
   username: string,
   token: string
 ): Promise<void> {
@@ -62,7 +43,7 @@ export async function ensureGhcrPullSecret(
   const manifest = JSON.stringify({
     apiVersion: 'v1',
     kind: 'Secret',
-    metadata: { name: secretName },
+    metadata: { name: secretName, labels: secretLabels(serviceSlug) },
     type: 'kubernetes.io/dockerconfigjson',
     data: {
       '.dockerconfigjson': Buffer.from(dockerconfig).toString('base64'),
@@ -92,7 +73,7 @@ export async function ensureDbSecret(
   const manifest = JSON.stringify({
     apiVersion: 'v1',
     kind: 'Secret',
-    metadata: { name: secretName },
+    metadata: { name: secretName, labels: secretLabels(serviceSlug) },
     type: 'Opaque',
     stringData: {
       POSTGRES_PASSWORD: password,
@@ -103,27 +84,32 @@ export async function ensureDbSecret(
   await runner.kubectl(['apply', '-f', '-'], { stdin: manifest });
 }
 
-export interface DeployHelmParams {
+export interface RenderParams {
   releaseName: string;
   serviceSlug: string;
+  environment: 'development' | 'staging' | 'production';
   imageRepository: string;
   imageTag: string;
   imagePullSecretName: string;
   dbSecretName: string;
   nodePort: number;
   commitSha: string;
+  replicas?: number;
   chartPath?: string;
-  timeoutSeconds?: number;
 }
 
-export async function deployHelmRelease(
-  runner: K8sRunner,
-  params: DeployHelmParams
-): Promise<HelmReleaseStatus> {
-  const rollbackFlag = await getHelmRollbackFlag(runner);
-  const timeoutSeconds = params.timeoutSeconds ?? 600;
-  const valuesPayload = JSON.stringify({
+export class RenderValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RenderValidationError';
+  }
+}
+
+/** Builds the Helm values for a service. Contains Secret NAMES only, never secret values. */
+export function buildChartValues(params: RenderParams): Record<string, unknown> {
+  return {
     name: params.serviceSlug,
+    environment: params.environment,
     image: {
       repository: params.imageRepository,
       tag: params.imageTag,
@@ -132,62 +118,49 @@ export async function deployHelmRelease(
     imagePullSecretName: params.imagePullSecretName,
     port: 8000,
     nodePort: params.nodePort,
-    replicas: 1,
+    replicas: params.replicas ?? 1,
     commitSha: params.commitSha,
     database: {
       enabled: true,
       existingSecret: params.dbSecretName,
       storage: '1Gi',
     },
-  });
-
-  await runner.helm(
-    [
-      'upgrade',
-      '--install',
-      params.releaseName,
-      params.chartPath ?? SERVICE_CHART_PATH,
-      '-f',
-      '-',
-      rollbackFlag,
-      '--wait',
-      '--timeout',
-      `${timeoutSeconds}s`,
-    ],
-    { stdin: valuesPayload, timeoutMs: (timeoutSeconds + 30) * 1000 }
-  );
-
-  return getHelmReleaseStatus(runner, params.releaseName);
+  };
 }
 
-export async function uninstallHelmRelease(
-  runner: K8sRunner,
-  releaseName: string,
-  serviceSlug: string
-): Promise<{ uninstalled: boolean }> {
-  const status = await getHelmReleaseStatus(runner, releaseName);
-  let uninstalled = false;
-  if (status.exists) {
-    await runner.helm(['uninstall', releaseName, '--wait'], { timeoutMs: 120_000 });
-    uninstalled = true;
+const SECRET_KIND_REGEX = /^kind:\s*["']?Secret["']?\s*$/m;
+
+/**
+ * Throws if rendered manifests contain a Secret object or any of the given secret values.
+ */
+export function assertManifestsSafe(manifests: string, secretValues: string[] = []): void {
+  if (SECRET_KIND_REGEX.test(manifests)) {
+    throw new RenderValidationError('Rendered manifests must not contain Secret objects');
   }
+  for (const v of secretValues) {
+    if (v && manifests.includes(v)) {
+      throw new RenderValidationError('Rendered manifests contain a secret value');
+    }
+  }
+  if (!/^kind:\s*Deployment\s*$/m.test(manifests)) {
+    throw new RenderValidationError('Rendered manifests do not contain a Deployment');
+  }
+}
 
-  // Clean up generated secrets and Postgres PVC
-  await runner.kubectl([
-    'delete',
-    'secret',
-    `${serviceSlug}-ghcr-pull`,
-    `${serviceSlug}-db-secret`,
-    '--ignore-not-found=true',
-  ]);
-  await runner.kubectl([
-    'delete',
-    'pvc',
-    `data-${releaseName}-postgres-0`,
-    '--ignore-not-found=true',
-  ]);
-
-  return { uninstalled };
+/** Renders the service chart with `helm template` (no cluster access). */
+export async function renderServiceManifests(
+  runner: K8sRunner,
+  params: RenderParams,
+  secretValues: string[] = []
+): Promise<string> {
+  const values = JSON.stringify(buildChartValues(params));
+  const res = await runner.helm(
+    ['template', params.releaseName, params.chartPath ?? SERVICE_CHART_PATH, '-f', '-'],
+    { stdin: values, timeoutMs: 60_000 }
+  );
+  const manifests = res.stdout.endsWith('\n') ? res.stdout : `${res.stdout}\n`;
+  assertManifestsSafe(manifests, secretValues);
+  return manifests;
 }
 
 export interface ClusterDeploymentInfo {

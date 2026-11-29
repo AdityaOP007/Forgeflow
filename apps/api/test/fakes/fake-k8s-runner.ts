@@ -10,12 +10,17 @@ export interface RecordedK8sCall {
   tool: 'kubectl' | 'helm';
   args: string[];
   stdin?: string;
+  /** Namespace the call was bound to (as RealK8sRunner adds --namespace). */
+  namespace: string;
 }
 
 export type ScriptedK8sHandler = (
   args: string[],
-  opts?: K8sExecOptions
+  opts?: K8sExecOptions,
+  namespace?: string
 ) => K8sExecResult | Promise<K8sExecResult>;
+
+export const DEFAULT_FAKE_NAMESPACE = 'forgeflow-dev';
 
 export class FakeK8sRunner implements K8sRunner {
   readonly calls: RecordedK8sCall[] = [];
@@ -45,16 +50,40 @@ export class FakeK8sRunner implements K8sRunner {
   }
 
   async kubectl(args: string[], opts: K8sExecOptions = {}): Promise<K8sExecResult> {
-    validateKubectlArgs(args);
-    this.calls.push({ tool: 'kubectl', args: [...args], stdin: opts.stdin });
-    const handler = this.kubectlHandlers.shift() ?? this.defaultKubectl;
-    return handler(args, opts);
+    return this.kubectlIn(DEFAULT_FAKE_NAMESPACE, args, opts);
   }
 
   async helm(args: string[], opts: K8sExecOptions = {}): Promise<K8sExecResult> {
+    return this.helmIn(DEFAULT_FAKE_NAMESPACE, args, opts);
+  }
+
+  async kubectlIn(
+    namespace: string,
+    args: string[],
+    opts: K8sExecOptions = {}
+  ): Promise<K8sExecResult> {
+    validateKubectlArgs(args);
+    this.calls.push({ tool: 'kubectl', args: [...args], stdin: opts.stdin, namespace });
+    const handler = this.kubectlHandlers.shift() ?? this.defaultKubectl;
+    return handler(args, opts, namespace);
+  }
+
+  async helmIn(
+    namespace: string,
+    args: string[],
+    opts: K8sExecOptions = {}
+  ): Promise<K8sExecResult> {
     validateHelmArgs(args);
-    this.calls.push({ tool: 'helm', args: [...args], stdin: opts.stdin });
+    this.calls.push({ tool: 'helm', args: [...args], stdin: opts.stdin, namespace });
     const handler = this.helmHandlers.shift() ?? this.defaultHelm;
-    return handler(args, opts);
+    return handler(args, opts, namespace);
+  }
+
+  /** A runner view bound to `namespace`, recording into the same call list. */
+  forNamespace(namespace: string): K8sRunner {
+    return {
+      kubectl: (args, opts) => this.kubectlIn(namespace, args, opts),
+      helm: (args, opts) => this.helmIn(namespace, args, opts),
+    };
   }
 }

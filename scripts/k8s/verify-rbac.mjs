@@ -17,58 +17,40 @@ if (!fs.existsSync(WORKER_KUBECONFIG)) {
 
 const ENV_NAMESPACES = ['forgeflow-dev', 'forgeflow-staging', 'forgeflow-production'];
 
+const allow = (verbs, resources, namespace) =>
+  resources.flatMap((resource) =>
+    verbs.map((verb) => ({ verb, resource, namespace, expected: 'yes' }))
+  );
+const deny = (verbs, resources, namespace) =>
+  resources.flatMap((resource) =>
+    verbs.map((verb) => ({ verb, resource, namespace, expected: 'no' }))
+  );
+
 const CHECKS = [
-  // ALLOWED in all 3 environment namespaces
+  // Environment namespaces: Argo CD applies workloads, the worker only reads them,
+  // manages Secrets, and deletes PVCs on undeploy.
   ...ENV_NAMESPACES.flatMap((ns) => [
-    ...['deployments', 'statefulsets', 'services', 'persistentvolumeclaims'].flatMap((resource) =>
-      ['create', 'get', 'list', 'watch', 'delete'].map((verb) => ({
-        verb,
-        resource,
-        namespace: ns,
-        expected: 'yes',
-      }))
-    ),
-    ...['secrets'].flatMap((resource) =>
-      ['create', 'get', 'list', 'delete'].map((verb) => ({
-        verb,
-        resource,
-        namespace: ns,
-        expected: 'yes',
-      }))
-    ),
-    ...['pods'].flatMap((resource) =>
-      ['get', 'list', 'watch'].map((verb) => ({
-        verb,
-        resource,
-        namespace: ns,
-        expected: 'yes',
-      }))
-    ),
-    ...['events'].flatMap((resource) =>
-      ['get', 'list'].map((verb) => ({
-        verb,
-        resource,
-        namespace: ns,
-        expected: 'yes',
-      }))
-    ),
+    ...allow(['get', 'list', 'watch'], ['deployments', 'statefulsets', 'services', 'pods'], ns),
+    ...allow(['get', 'list'], ['events'], ns),
+    ...allow(['get', 'list', 'create', 'patch', 'delete'], ['secrets'], ns),
+    ...allow(['get', 'list', 'delete'], ['persistentvolumeclaims'], ns),
+    ...deny(['create', 'patch', 'delete'], ['deployments', 'statefulsets', 'services'], ns),
+    ...deny(['create'], ['configmaps', 'serviceaccounts', 'persistentvolumeclaims'], ns),
+    ...deny(['create'], ['roles', 'rolebindings'], ns),
   ]),
-  // ALLOWED in argocd: only get, list, watch, patch on applications.argoproj.io
-  ...['get', 'list', 'watch', 'patch'].map((verb) => ({
-    verb,
-    resource: 'applications.argoproj.io',
-    namespace: 'argocd',
-    expected: 'yes',
-  })),
-  // DENIED in argocd
-  { verb: 'create', resource: 'applications.argoproj.io', namespace: 'argocd', expected: 'no' },
-  { verb: 'delete', resource: 'applications.argoproj.io', namespace: 'argocd', expected: 'no' },
-  { verb: 'get', resource: 'applicationsets.argoproj.io', namespace: 'argocd', expected: 'no' },
-  { verb: 'get', resource: 'appprojects.argoproj.io', namespace: 'argocd', expected: 'no' },
-  { verb: 'get', resource: 'secrets', namespace: 'argocd', expected: 'no' },
-  { verb: 'list', resource: 'secrets', namespace: 'argocd', expected: 'no' },
-  { verb: 'get', resource: 'pods', namespace: 'argocd', expected: 'no' },
-  // DENIED cluster-wide / other namespaces
+  // argocd: get, list, watch, patch on Applications; read-only preflight access to the
+  // forgeflow-services ApplicationSet and to pods.
+  ...allow(['get', 'list', 'watch', 'patch'], ['applications.argoproj.io'], 'argocd'),
+  ...allow(['get'], ['applicationsets.argoproj.io/forgeflow-services'], 'argocd'),
+  ...allow(['get', 'list'], ['pods'], 'argocd'),
+  ...deny(['create', 'delete'], ['applications.argoproj.io'], 'argocd'),
+  ...deny(['list', 'create', 'delete'], ['applicationsets.argoproj.io'], 'argocd'),
+  ...deny(['patch', 'delete'], ['applicationsets.argoproj.io/forgeflow-services'], 'argocd'),
+  ...deny(['get'], ['applicationsets.argoproj.io/other-appset'], 'argocd'),
+  ...deny(['get'], ['appprojects.argoproj.io'], 'argocd'),
+  ...deny(['get', 'list'], ['secrets', 'configmaps'], 'argocd'),
+  ...deny(['delete'], ['pods'], 'argocd'),
+  // Cluster-wide / other namespaces
   { verb: 'get', resource: 'nodes', namespace: null, expected: 'no' },
   { verb: 'create', resource: 'namespaces', namespace: null, expected: 'no' },
   { verb: 'list', resource: 'secrets', namespace: 'kube-system', expected: 'no' },

@@ -4,6 +4,7 @@ import { redactSecrets } from '../utils/redact.js';
 import type { GitHubConfig } from '../config/env.js';
 import {
   GitHubError,
+  type CommitChangesInput,
   type CreateCommitWithFilesInput,
   type CreateRepositoryInput,
   type GitHubClient,
@@ -439,6 +440,125 @@ export class RealGitHubClient implements GitHubClient {
   }
 
   /** Lists GitHub Actions workflow runs for a repository in the configured org. */
+  async getFileContent(repo: string, ref: string, filePath: string): Promise<string | null> {
+    const octokit = await this.getOctokit();
+    try {
+      return await this.withRetry(
+        `Read ${this.config.org}/${repo}:${filePath}@${ref}`,
+        async () => {
+          const { data } = await octokit.rest.repos.getContent({
+            owner: this.config.org,
+            repo,
+            path: filePath,
+            ref,
+          });
+          if (Array.isArray(data) || data.type !== 'file' || typeof data.content !== 'string') {
+            throw new GitHubError('UPSTREAM_ERROR', `${filePath} is not a file`, 422);
+          }
+          return Buffer.from(data.content, 'base64').toString('utf8');
+        }
+      );
+    } catch (err) {
+      if (err instanceof GitHubError && err.code === 'NOT_FOUND') return null;
+      throw err;
+    }
+  }
+
+  async listFiles(repo: string, commitSha: string, dirPath: string): Promise<string[]> {
+    const octokit = await this.getOctokit();
+    const prefix = dirPath.replace(/\/+$/, '') + '/';
+    return this.withRetry(`List ${this.config.org}/${repo}:${dirPath}@${commitSha}`, async () => {
+      const { data: commit } = await octokit.rest.git.getCommit({
+        owner: this.config.org,
+        repo,
+        commit_sha: commitSha,
+      });
+      const { data } = await octokit.rest.git.getTree({
+        owner: this.config.org,
+        repo,
+        tree_sha: commit.tree.sha,
+        recursive: 'true',
+      });
+      if (data.truncated) {
+        throw new GitHubError('UPSTREAM_ERROR', `Tree listing for ${repo} was truncated`, 502);
+      }
+      return data.tree
+        .filter((e) => e.type === 'blob' && typeof e.path === 'string' && e.path.startsWith(prefix))
+        .map((e) => e.path as string)
+        .sort();
+    });
+  }
+
+  async getLatestCommitForPath(repo: string, ref: string, dirPath: string): Promise<string | null> {
+    const octokit = await this.getOctokit();
+    return this.withRetry(
+      `Latest commit for ${this.config.org}/${repo}:${dirPath}@${ref}`,
+      async () => {
+        const { data } = await octokit.rest.repos.listCommits({
+          owner: this.config.org,
+          repo,
+          sha: ref,
+          path: dirPath,
+          per_page: 1,
+        });
+        return data[0]?.sha ?? null;
+      }
+    );
+  }
+
+  async commitChanges(input: CommitChangesInput): Promise<GitHubCommitResult> {
+    const octokit = await this.getOctokit();
+    const owner = this.config.org;
+    const { repo, branch, base, changes, message } = input;
+
+    const treeSha = await this.withRetry(`Create tree for ${owner}/${repo}`, async () => {
+      const { data } = await octokit.rest.git.createTree({
+        owner,
+        repo,
+        base_tree: base.treeSha,
+        tree: changes.map((c) =>
+          c.content === null
+            ? { path: c.path, mode: '100644' as const, type: 'blob' as const, sha: null }
+            : { path: c.path, mode: '100644' as const, type: 'blob' as const, content: c.content }
+        ),
+      });
+      return data.sha;
+    });
+
+    const commit = await this.withRetry(`Create commit for ${owner}/${repo}`, async () => {
+      const { data } = await octokit.rest.git.createCommit({
+        owner,
+        repo,
+        message,
+        tree: treeSha,
+        parents: [base.sha],
+      });
+      return { sha: data.sha, url: data.html_url };
+    });
+
+    try {
+      await this.withRetry(`Update ref heads/${branch} for ${owner}/${repo}`, async () => {
+        await octokit.rest.git.updateRef({
+          owner,
+          repo,
+          ref: `heads/${branch}`,
+          sha: commit.sha,
+          force: false,
+        });
+      });
+    } catch (err) {
+      if (err instanceof GitHubError && err.statusCode === 422) {
+        throw new GitHubError(
+          'CONFLICT',
+          `Branch ${branch} of ${owner}/${repo} moved since ${base.sha.slice(0, 7)} (not a fast-forward)`,
+          409
+        );
+      }
+      throw err;
+    }
+    return commit;
+  }
+
   async listWorkflowRuns(
     repo: string,
     options: ListWorkflowRunsOptions = {}

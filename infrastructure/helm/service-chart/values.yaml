@@ -1,5 +1,8 @@
 name: ''
 
+# development | staging | production (used for the forgeflow.io/environment label)
+environment: development
+
 image:
   repository: ''
   tag: ''

@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import {
-  getHelmRollbackFlag,
+  ALLOWED_HELM_SUBCOMMANDS,
   K8sArgValidationError,
   K8sCommandError,
   RealK8sRunner,
@@ -25,18 +25,88 @@ describe('K8sRunner argument validation & privilege boundary — Checkpoint 3A',
     expect(() => validateKubectlArgs(['version', '--client'])).not.toThrow();
   });
 
-  it('allows valid helm subcommands', () => {
+  it('helm allowlist is render-only: template, lint and version (4C)', () => {
+    expect([...ALLOWED_HELM_SUBCOMMANDS].sort()).toEqual(['lint', 'template', 'version']);
+    for (const sub of ['template', 'lint', 'version']) {
+      expect(() => validateHelmArgs([sub, 'my-release'])).not.toThrow();
+    }
     for (const sub of [
       'upgrade',
+      'install',
       'uninstall',
       'status',
       'history',
       'get',
       'list',
-      'lint',
-      'template',
+      'rollback',
     ]) {
-      expect(() => validateHelmArgs([sub, 'my-release'])).not.toThrow();
+      expect(() => validateHelmArgs([sub, 'my-release']), sub).toThrow(K8sArgValidationError);
+    }
+  });
+
+  it('kubectl patch only targets Argo CD Applications with a merge patch of operation or the refresh annotation', () => {
+    const ok = (body: unknown) => [
+      'patch',
+      'applications.argoproj.io',
+      'orders-api-development',
+      '--type',
+      'merge',
+      '-p',
+      JSON.stringify(body),
+    ];
+    expect(() =>
+      validateKubectlArgs(
+        ok({ operation: { initiatedBy: { username: 'forgeflow-worker' }, sync: {} } })
+      )
+    ).not.toThrow();
+    expect(() =>
+      validateKubectlArgs(
+        ok({ metadata: { annotations: { 'argocd.argoproj.io/refresh': 'normal' } } })
+      )
+    ).not.toThrow();
+
+    const rejected: string[][] = [
+      ['patch', 'deployment', 'orders-api', '--type', 'merge', '-p', '{"spec":{"replicas":0}}'],
+      [
+        'patch',
+        'applicationsets.argoproj.io',
+        'forgeflow-services',
+        '--type',
+        'merge',
+        '-p',
+        '{"operation":{}}',
+      ],
+      ['patch', 'applications.argoproj.io', 'x', '--type', 'json', '-p', '[]'],
+      [
+        'patch',
+        'applications.argoproj.io',
+        'Bad_Name',
+        '--type',
+        'merge',
+        '-p',
+        '{"operation":{}}',
+      ],
+      ['patch', 'applications.argoproj.io', 'x', '--type', 'merge', '-p', 'not-json'],
+      ['patch', 'applications.argoproj.io', 'x', '--type', 'merge', '-p', '[1]'],
+      ['patch', 'applications.argoproj.io', 'x', '--type', 'merge', '-p', '{}'],
+      ok({ spec: { project: 'default' } }),
+      ok({ operation: {}, spec: { destination: { namespace: 'kube-system' } } }),
+      ok({ metadata: { labels: { a: 'b' } } }),
+      ok({ metadata: { annotations: { 'argocd.argoproj.io/refresh': 'hard', other: 'x' } } }),
+      ok({ metadata: { annotations: { 'argocd.argoproj.io/refresh': 'normal' }, finalizers: [] } }),
+      [
+        'patch',
+        'applications.argoproj.io',
+        'x',
+        '--type',
+        'merge',
+        '-p',
+        '{"operation":{}}',
+        '--dry-run=client',
+      ],
+    ];
+    for (const args of rejected) {
+      expect(() => validateKubectlArgs(args), args.join(' ')).toThrow(K8sArgValidationError);
     }
   });
 
@@ -79,7 +149,7 @@ describe('K8sRunner argument validation & privilege boundary — Checkpoint 3A',
 
     for (const args of forbidden) {
       expect(() => validateKubectlArgs(args)).toThrow(K8sArgValidationError);
-      expect(() => validateHelmArgs(['status', 'rel', ...args.slice(2)])).toThrow(
+      expect(() => validateHelmArgs(['template', 'rel', ...args.slice(2)])).toThrow(
         K8sArgValidationError
       );
     }
@@ -90,7 +160,7 @@ describe('K8sRunner argument validation & privilege boundary — Checkpoint 3A',
       K8sArgValidationError
     );
     expect(() => validateKubectlArgs(['get', 'pods\rfoo'])).toThrow(K8sArgValidationError);
-    expect(() => validateHelmArgs(['status', 'rel\0evil'])).toThrow(K8sArgValidationError);
+    expect(() => validateHelmArgs(['template', 'rel\0evil'])).toThrow(K8sArgValidationError);
   });
 
   it('redacts secrets in K8sCommandError', () => {
@@ -113,36 +183,6 @@ describe('K8sRunner argument validation & privilege boundary — Checkpoint 3A',
     expect(res.stdout).toBe('{"items":[]}');
     expect(fake.calls).toHaveLength(1);
     await expect(fake.kubectl(['exec', 'pod/a'])).rejects.toThrow(K8sArgValidationError);
-  });
-
-  it('selects --atomic for Helm 3 and --rollback-on-failure for Helm 4 (cached per runner)', async () => {
-    const helm3Runner = new FakeK8sRunner();
-    helm3Runner.onHelm(() => ({ stdout: 'v3.16.4+g7c6d54d\n', stderr: '' }));
-    expect(await getHelmRollbackFlag(helm3Runner)).toBe('--atomic');
-    // Cached on second call
-    expect(await getHelmRollbackFlag(helm3Runner)).toBe('--atomic');
-    expect(helm3Runner.calls).toHaveLength(1);
-
-    const helm4Runner = new FakeK8sRunner();
-    helm4Runner.onHelm(() => ({ stdout: 'v4.0.0+g1234567\n', stderr: '' }));
-    expect(await getHelmRollbackFlag(helm4Runner)).toBe('--rollback-on-failure');
-    expect(await getHelmRollbackFlag(helm4Runner)).toBe('--rollback-on-failure');
-    expect(helm4Runner.calls).toHaveLength(1);
-
-    // Allowlist accepts both flags
-    expect(() =>
-      validateHelmArgs(['upgrade', '--install', 'rel', './chart', '--atomic', '--wait'])
-    ).not.toThrow();
-    expect(() =>
-      validateHelmArgs([
-        'upgrade',
-        '--install',
-        'rel',
-        './chart',
-        '--rollback-on-failure',
-        '--wait',
-      ])
-    ).not.toThrow();
   });
 
   it('treats deprecation warnings on stderr with exit code 0 as success', async () => {
