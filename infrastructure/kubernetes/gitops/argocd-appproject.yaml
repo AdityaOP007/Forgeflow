@@ -28,3 +28,5 @@ spec:
       kind: Deployment
     - group: apps
       kind: StatefulSet
+  orphanedResources:
+    warn: true

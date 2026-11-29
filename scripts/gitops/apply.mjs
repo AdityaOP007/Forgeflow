@@ -27,8 +27,14 @@ function main() {
   const repoName = process.env.GITOPS_REPO_NAME?.trim() || 'forgeflow-gitops';
   const targetRepoUrl = `https://github.com/${org}/${repoName}.git`;
 
-  const appProjectPath = path.join(REPO_ROOT, 'infrastructure/kubernetes/argocd-appproject.yaml');
-  const appSetPath = path.join(REPO_ROOT, 'infrastructure/kubernetes/argocd-applicationset.yaml');
+  const appProjectPath = path.join(
+    REPO_ROOT,
+    'infrastructure/kubernetes/gitops/argocd-appproject.yaml'
+  );
+  const appSetPath = path.join(
+    REPO_ROOT,
+    'infrastructure/kubernetes/gitops/argocd-applicationset.yaml'
+  );
 
   applyManifest(appProjectPath, targetRepoUrl);
   applyManifest(appSetPath, targetRepoUrl);
