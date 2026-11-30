@@ -622,7 +622,9 @@ export function CreateServicePage() {
                           <Server className="h-4 w-4" />
                           <span>Kubernetes (Staging)</span>
                         </div>
-                        <div className="text-[11px] text-slate-500 mt-1">Phase 3</div>
+                        <div className="text-[11px] text-slate-500 mt-1">
+                          Deploy from the service page after creation
+                        </div>
                       </button>
 
                       <button
@@ -634,7 +636,9 @@ export function CreateServicePage() {
                           <Server className="h-4 w-4" />
                           <span>Kubernetes (Prod)</span>
                         </div>
-                        <div className="text-[11px] text-slate-500 mt-1">Phase 3</div>
+                        <div className="text-[11px] text-slate-500 mt-1">
+                          Deploy from the service page after creation
+                        </div>
                       </button>
                     </div>
                   </div>

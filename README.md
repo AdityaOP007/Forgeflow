@@ -4,6 +4,8 @@ ForgeFlow is an Internal Developer Platform (IDP) web portal that empowers engin
 
 ## Current Status
 
+> **Wrap-up**: a recorded end-to-end demo ([`docs/demo-recording.md`](docs/demo-recording.md), with an 85 s captioned video), measured results from ForgeFlow's own database ([`docs/results.md`](docs/results.md), regenerate with `pnpm --filter @forgeflow/api report:results`), and a resume description using only those numbers ([`docs/resume.md`](docs/resume.md)).
+>
 > **Phase 4F (Web, docs & demo)**: service pages show development, staging and production cards (Argo CD sync and health, drift, version, replicas, restarts, application link, Deploy/Sync/Undeploy); an **Approvals** page (approve with a comment, reject with a required reason, withdraw); **Observability** charts; **Settings** with live integration checks (GitHub, GHCR, Argo CD, Prometheus) and an environments overview; the dashboard shows pending approvals and environments by status. See [`docs/demo.md`](docs/demo.md).
 >
 > **Phase 4E (Observability)**: template `python-fastapi@1.2.0` serves Prometheus `/metrics` (`http_requests_total{method,route,status}`, `http_request_duration_seconds{method,route}`; route = matched route template, `/metrics` and `/health*` excluded). `pnpm k8s:monitoring` installs one Prometheus v3.16.0 (24h retention, emptyDir) in `forgeflow-monitoring` on `http://127.0.0.1:30120`, scraping annotated pods in the three environment namespaces. The API reads it over HTTP with fixed query templates only: `GET /api/services/:id/environments/:env/metrics?range=1h|6h|24h` and `GET /api/observability/summary` (unreachable or empty Prometheus returns `available: false` with a reason, never a 500). `pnpm obs:traffic http://127.0.0.1:<port> [count]` sends sample traffic.

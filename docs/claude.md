@@ -5,7 +5,7 @@ ForgeFlow is an Internal Developer Platform: a web portal where a developer crea
 Where things stand (2026-11-30)
 Phases 0 to 3 are finished and tagged: phase-1, phase-2, phase-3.
 Phase 4 (plan: docs/Phase 4.md) is implemented: 4B GitOps setup, 4C GitOps deploy pipeline, 4D staging/production with approvals and the promotion gate, 4E Prometheus observability (template 1.2.0), 4F web pages (environment cards, Approvals, Observability, Settings), docs, runbooks and docs/demo.md.
-Phase 4 is complete. 4A (Clerk auth) was built, then reverted; the tag phase-4a-clerk is historical only.
+Phase 4 and the wrap-up (recorded demo, docs/results.md, docs/resume.md) are complete. 4A (Clerk auth) was built, then reverted; the tag phase-4a-clerk is historical only.
 NO Clerk auth in this project (owner decision 2026-11-30). Never restore it from the tags.
 Check git status and git log --oneline -10 first. Several Phase 4 commits may not be pushed yet. The remote may be HTTPS; the owner pushes (SSH: git@github.com:AdityaOP007/Forgeflow.git).
 Decisions that must hold
@@ -14,7 +14,7 @@ GitHub organization: forgeflow-aditya. App 1 (scaffolding: repos, commits, Actio
 Images: ghcr.io/forgeflow-aditya/<service>:<full commit sha>, published by the generated repo's CI. The cluster pulls with a classic token (read:packages only): GHCR_PULL_USERNAME / GHCR_PULL_TOKEN in apps/api/.env (about 90 day expiry).
 Cluster: kind cluster "forgeflow". Only the WORKER holds a restricted kubeconfig (secrets/worker-kubeconfig.yaml). The API process never runs kubectl or helm. All kubectl/helm calls go through the allowlist wrapper (apps/api/src/k8s/exec.ts), with no shell.
 GitOps: Argo CD in core mode. Rendered manifests live in the gitops repo at services/<slug>/<environment>/. The AppProject forbids Secret kinds and cluster-scoped resources. Secrets are created by the worker, never in Git. selfHeal MUST stay false so drift is visible.
-Baseline tests to keep green: 218 API tests, 15 shared-types tests. Node 22.
+Baseline tests to keep green: 223 API tests, 15 shared-types tests. Node 22.
 Rules for every task
 One checkpoint at a time. Stop after it and show raw command output as evidence. Never claim something passed unless you ran it.
 Never print or open: any .pem file, .env contents, tokens, kubeconfigs, Kubernetes Secret values, the Argo CD repository secret, database passwords.

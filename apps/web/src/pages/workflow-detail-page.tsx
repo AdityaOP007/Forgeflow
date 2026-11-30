@@ -61,6 +61,7 @@ interface WorkflowResourcesShape {
   commitSha?: string;
   image?: string;
   helmRevision?: number;
+  gitopsCommitSha?: string;
   url?: string;
   nodePort?: number;
 }
@@ -482,10 +483,14 @@ export function WorkflowDetailPage() {
             </div>
             <div>
               <span className="text-slate-400 uppercase font-semibold block mb-1">
-                Helm Revision
+                {resources.helmRevision !== undefined ? 'Helm Revision' : 'GitOps Commit'}
               </span>
-              <span className="font-mono text-slate-200">
-                {resources.helmRevision !== undefined ? `rev ${resources.helmRevision}` : '—'}
+              <span className="font-mono text-slate-200" title={resources.gitopsCommitSha}>
+                {resources.helmRevision !== undefined
+                  ? `rev ${resources.helmRevision}`
+                  : resources.gitopsCommitSha
+                    ? resources.gitopsCommitSha.slice(0, 7)
+                    : '—'}
               </span>
             </div>
             <div className="min-w-0">
@@ -678,10 +683,6 @@ export function WorkflowDetailPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      <p className="text-xs text-slate-500 text-center">
-        GitOps, approvals, and observability arrive in Phase 4.
-      </p>
     </div>
   );
 }

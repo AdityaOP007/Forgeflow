@@ -26,6 +26,20 @@ helm --kube-context kind-forgeflow -n forgeflow-dev status <service-slug>
 helm --kube-context kind-forgeflow -n forgeflow-dev history <service-slug>
 ```
 
+## Fails with "New pods running <sha> are failing (CrashLoopBackOff …)"
+
+ForgeFlow stops waiting once the new image's pods have crash-looped (or failed to pull) for 60 s.
+The previous version usually keeps serving, because the rolling update never replaced it.
+
+1. Read the cause in the workflow's error and the pod logs:
+   ```bash
+   kubectl --context kind-forgeflow -n <namespace> logs -l app.kubernetes.io/instance=<slug> --previous --tail=50
+   ```
+   A wrong start command (for example a typo in the Dockerfile `CMD`) or a missing setting are
+   typical; CI only builds the image, so it does not catch them.
+2. Fix it in the service repository, wait for CI (Publish Image) and deploy the new commit, or roll
+   back to the previous deployment from the history.
+
 ## Common Causes & Fixes
 
 - **`ImagePullBackOff` / `unauthorized`**:

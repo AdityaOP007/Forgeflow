@@ -201,6 +201,7 @@ sequenceDiagram
     Argo->>GH: poll (30 s) - ApplicationSet creates/updates <slug>-<env>
     Argo->>K8s: automated sync (prune, no selfHeal)
     W->>Argo: sync_wait: synced revision = our commit, Synced + Healthy, operation Succeeded
+    Note over W,K8s: fails early if pods of the NEW image crash-loop or cannot pull for 60 s
     W->>K8s: verify: image tag = CI commit, ready replicas, HTTP /health/ready
     W->>DB: environment healthy, deployment succeeded
 ```
@@ -208,6 +209,13 @@ sequenceDiagram
 - **Rollback** is a new commit restoring the earlier image (only the previously current deployment
   becomes `rolled_back`). **Undeploy** commits the removal of the directory, waits for the
   Application to disappear, then deletes the PVC and Secrets by label.
+- **Failing releases**: Argo CD reports a Deployment whose new pods crash-loop as Progressing until
+  its 10-minute progress deadline, so `sync_wait` also watches the pods of the new image and fails
+  the deploy once they have been in CrashLoopBackOff/ImagePullBackOff/ErrImagePull for 60 s. Pods of
+  the previous image (still serving during a rolling update) do not count.
+- **Template upgrades**: `pnpm --filter @forgeflow/api template:upgrade <slug>` re-renders the
+  current template into an existing repository as one commit and records the new version afterwards;
+  it refuses repositories with commits not made by ForgeFlow unless `--force`.
 - **Sync** (`POST /api/services/:id/environments/:env/sync`) patches the Application with a sync
   operation built by code, then waits like a deploy.
 - **Environment status** (pure function, `apps/api/src/gitops/status.ts`): `healthy`, `degraded`,

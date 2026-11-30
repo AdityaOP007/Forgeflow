@@ -20,9 +20,6 @@ import {
   AlertCircle,
   Clock,
   GitFork,
-  Terminal,
-  Sliders,
-  BookOpen,
   RotateCcw,
   RefreshCw,
   CheckCircle2,
@@ -458,9 +455,6 @@ export function ServiceDetailPage() {
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="deployments">Deployments</TabsTrigger>
           <TabsTrigger value="pipelines">Pipelines</TabsTrigger>
-          <TabsTrigger value="logs">Logs</TabsTrigger>
-          <TabsTrigger value="configuration">Configuration</TabsTrigger>
-          <TabsTrigger value="documentation">Documentation</TabsTrigger>
         </TabsList>
 
         {/* Tab 1: Overview (Real Data) */}
@@ -874,49 +868,6 @@ export function ServiceDetailPage() {
               </p>
             </Card>
           )}
-        </TabsContent>
-
-        {/* Tab 4: Logs (Empty State - Phase 4) */}
-        <TabsContent value="logs">
-          <Card className="border-slate-800 bg-slate-900/40 p-8 text-center">
-            <Terminal className="h-8 w-8 text-purple-400 mx-auto mb-3" />
-            <h3 className="text-base font-semibold text-white">Service Logs</h3>
-            <p className="text-xs text-slate-400 max-w-md mx-auto mt-1 mb-3">
-              Live container stdout/stderr log streaming and aggregation across clusters.
-            </p>
-            <Badge variant="outline" className="text-purple-400 border-purple-500/30">
-              <Clock className="h-3 w-3 mr-1 inline" /> Available in Phase 4
-            </Badge>
-          </Card>
-        </TabsContent>
-
-        {/* Tab 5: Configuration (Empty State - Phase 2) */}
-        <TabsContent value="configuration">
-          <Card className="border-slate-800 bg-slate-900/40 p-8 text-center">
-            <Sliders className="h-8 w-8 text-amber-400 mx-auto mb-3" />
-            <h3 className="text-base font-semibold text-white">Configuration & Secrets</h3>
-            <p className="text-xs text-slate-400 max-w-md mx-auto mt-1 mb-3">
-              Environment variables, secret injection, and per-environment ConfigMap management.
-            </p>
-            <Badge variant="outline" className="text-amber-400 border-amber-500/30">
-              <Clock className="h-3 w-3 mr-1 inline" /> Available in Phase 2
-            </Badge>
-          </Card>
-        </TabsContent>
-
-        {/* Tab 6: Documentation (Empty State - Phase 4) */}
-        <TabsContent value="documentation">
-          <Card className="border-slate-800 bg-slate-900/40 p-8 text-center">
-            <BookOpen className="h-8 w-8 text-emerald-400 mx-auto mb-3" />
-            <h3 className="text-base font-semibold text-white">API Documentation</h3>
-            <p className="text-xs text-slate-400 max-w-md mx-auto mt-1 mb-3">
-              Interactive OpenAPI / Swagger documentation, service architecture diagrams, and
-              runbooks.
-            </p>
-            <Badge variant="outline" className="text-emerald-400 border-emerald-500/30">
-              <Clock className="h-3 w-3 mr-1 inline" /> Available in Phase 4
-            </Badge>
-          </Card>
         </TabsContent>
       </Tabs>
 

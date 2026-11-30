@@ -17,7 +17,13 @@ and recover, and read its metrics.
 - Open http://localhost:5173. **Settings** should show GitHub App, GHCR image pulls, Argo CD and
   Prometheus as **Connected** (GHCR shows "not verified yet" until something is deployed).
 
+A recorded run of this flow, with screenshots, a video and measured timings, is in
+[`demo-recording.md`](demo-recording.md).
+
 ## 1. Create a service (2–5 min)
+
+An existing service on an older template can be brought to the current one with
+`pnpm --filter @forgeflow/api template:upgrade <slug>` instead (one commit to its repository).
 
 1. **Create Service** → name it, for example `demo-orders`, template **Python + FastAPI**
    (template `1.2.0` exposes `/metrics`) → submit.
