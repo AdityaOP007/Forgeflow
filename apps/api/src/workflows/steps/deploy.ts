@@ -16,7 +16,11 @@ import {
   SERVICE_CHART_PATH,
 } from '../../k8s/helm.js';
 import { allocateEnvironmentNodePort } from '../../k8s/nodeport.js';
-import { observeServiceWorkload } from '../../k8s/reconciler.js';
+import {
+  listServicePods,
+  observeServiceWorkload,
+  podFailureForImage,
+} from '../../k8s/reconciler.js';
 import { parseGitHubRepoUrl } from '../../modules/ci/service.js';
 import { redactSecrets } from '../../utils/redact.js';
 import {
@@ -79,6 +83,12 @@ const ENV_NAMES = new Set<EnvironmentName>(['development', 'staging', 'productio
 const REFRESH_EVERY_MS = 30_000;
 /** Fail a deploy once Argo CD has retried our sync this many times (tolerates one blip). */
 export const SYNC_RETRY_FAILURE_THRESHOLD = 2;
+/**
+ * Fail a deploy once the NEW pods have been crash-looping or unable to pull their image for
+ * this long. Argo CD keeps reporting Progressing for such a Deployment until its progress
+ * deadline (10 minutes), so without this a broken release only fails at the timeout.
+ */
+export const POD_FAILURE_GRACE_MS = 60_000;
 
 export function buildImageRef(
   org: string,
@@ -503,6 +513,8 @@ export function createDeploySteps(deps: DeployStepsDeps): Step[] {
         let lastRefresh = 0;
         let app: ArgoAppSummary | null = null;
         let lastLogged = '';
+        let podsFailingSince: number | null = null;
+        const image = String(ctx.resources.image);
 
         const fail = async (reason: string): Promise<never> => {
           const events = await recentWarningEvents(envRunner, ctx.service!.slug);
@@ -541,6 +553,25 @@ export function createDeploySteps(deps: DeployStepsDeps): Step[] {
             if (revOk && applied) {
               if (app.healthStatus === 'Degraded') await fail('Argo CD health is Degraded');
               if (app.syncStatus === 'Synced' && app.healthStatus === 'Healthy') break;
+              let podFailure: string | null = null;
+              try {
+                podFailure = podFailureForImage(
+                  await listServicePods(envRunner, ctx.service!.slug),
+                  image
+                );
+              } catch {
+                podFailure = null; // observation is best effort; the timeout still applies
+              }
+              if (!podFailure) {
+                podsFailingSince = null;
+              } else {
+                podsFailingSince ??= settings.now();
+                if (settings.now() - podsFailingSince >= POD_FAILURE_GRACE_MS) {
+                  await fail(
+                    `New pods running ${image.split(':').pop()!.slice(0, 7)} are failing (${podFailure}) for ${Math.round((settings.now() - podsFailingSince) / 1000)}s`
+                  );
+                }
+              }
             }
           }
           const state = describeApplication(app);

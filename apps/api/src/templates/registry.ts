@@ -45,7 +45,6 @@ export function resolveTemplateDirectory(entry: TemplateRegistryEntry): string {
   return path.resolve(REPO_ROOT, entry.directory);
 }
 
-
 /** First python-fastapi template version that serves Prometheus /metrics. */
 export const METRICS_TEMPLATE_VERSION = '1.2.0';
 

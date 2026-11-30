@@ -40,6 +40,9 @@ export interface K8sPodItem {
     name?: string;
     labels?: Record<string, string>;
   };
+  spec?: {
+    containers?: Array<{ image?: string }>;
+  };
   status?: {
     containerStatuses?: Array<{
       restartCount?: number;
@@ -73,6 +76,23 @@ export function extractPodFailureReason(pods: K8sPodItem[]): string | null {
     }
   }
   return null;
+}
+
+/**
+ * Failure (CrashLoopBackOff, ImagePullBackOff, ErrImagePull) of pods running `image`, so a
+ * deploy is judged by its own new pods, not by an older pod that is being replaced.
+ */
+export function podFailureForImage(pods: K8sPodItem[], image: string): string | null {
+  return extractPodFailureReason(pods.filter((p) => p.spec?.containers?.[0]?.image === image));
+}
+
+/** Pods of the service's application Deployment in the runner's namespace. */
+export async function listServicePods(
+  runner: K8sRunner,
+  serviceSlug: string
+): Promise<K8sPodItem[]> {
+  const res = await runner.kubectl(['get', 'pods', '-o', 'json']);
+  return servicePods((JSON.parse(res.stdout) as { items?: K8sPodItem[] }).items ?? [], serviceSlug);
 }
 
 /** Pods of the service's application Deployment (not its Postgres StatefulSet). */

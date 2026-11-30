@@ -16,6 +16,7 @@
     "db:studio": "drizzle-kit studio",
     "db:reset": "tsx src/db/reset.ts",
     "verify:template": "tsx scripts/verify-template.ts",
+    "template:upgrade": "tsx scripts/upgrade-template.ts",
     "github:check": "tsx scripts/github-check.ts",
     "github:smoke": "tsx scripts/github-smoke.ts"
   },

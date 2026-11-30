@@ -548,6 +548,35 @@ describe('GitOps deploy pipeline — Checkpoint 4C', () => {
     expect(admin.status).toBe(202);
   });
 
+  it('a crash-looping release fails fast in sync_wait instead of waiting for the timeout', async () => {
+    const t = await setup({ timeoutSeconds: 600 });
+    expect((await t.deploy(SHA1)).status).toBe(202);
+    t.h.cluster.setBehavior(APP, 'crashLoop');
+
+    const res = await t.deploy(SHA2);
+    expect(res.status).toBe(202);
+    const run = await t.getRun(res.body.workflowId);
+    expect(run.status).toBe('failed');
+    expect(run.error_summary).toMatch(/New pods running bbbbbbb are failing \(CrashLoopBackOff/);
+    expect(run.error_summary).not.toMatch(/Timed out/);
+    const dep = await t.getDep(res.body.deploymentId);
+    expect(dep.status).toBe('failed');
+
+    // The failure is visible on the environment, and the earlier release is still recorded.
+    const env = await t.getEnv();
+    expect(env.status).toBe('failed');
+    expect(env.last_observed_error).toMatch(/CrashLoopBackOff/);
+    expect(env.deployed_commit_sha).toBe(SHA1);
+
+    // A fixed release (new manifests, healthy pods) deploys normally again.
+    t.h.cluster.setBehavior(APP, 'healthy');
+    const fixed = await t.deploy(SHA1);
+    expect((await t.getRun(fixed.body.workflowId)).status).toBe('succeeded');
+    const after = await t.getEnv();
+    expect(after.status).toBe('healthy');
+    expect(after.deployed_commit_sha).toBe(SHA1);
+  });
+
   it('rollback through Git: a new commit restores the earlier image; only the previous current becomes rolled_back', async () => {
     const t = await setup();
     const d1 = await t.deploy(SHA1);

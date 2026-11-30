@@ -82,7 +82,9 @@ function normalizeAndValidateOutputPath(relTmplPath: string): string {
 
   const segments = posixPath.split('/');
   if (segments.some((seg) => seg === '..' || seg === '')) {
-    throw new TemplateRenderError(`Invalid template path traversal or empty segment: '${posixPath}'`);
+    throw new TemplateRenderError(
+      `Invalid template path traversal or empty segment: '${posixPath}'`
+    );
   }
 
   if (!posixPath.endsWith('.tmpl')) {
@@ -247,4 +249,3 @@ export function renderTemplate(
 
   return renderedFiles;
 }
-

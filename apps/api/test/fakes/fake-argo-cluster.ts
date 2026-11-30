@@ -10,8 +10,11 @@ import type { FakeK8sRunner } from './fake-k8s-runner.js';
  *  degraded  - sync Succeeded but health Degraded
  *  stuck     - the ApplicationSet never creates the Application
  *  imagePull - sync Succeeded, pods in ImagePullBackOff, health Degraded
+ *  crashLoop - sync Succeeded, new pods in CrashLoopBackOff, health stays Progressing (as in
+ *              real Argo CD until the Deployment's progress deadline)
  */
-export type FakeAppBehavior = 'healthy' | 'fail' | 'retrying' | 'degraded' | 'stuck' | 'imagePull';
+export type FakeAppBehavior =
+  'healthy' | 'fail' | 'retrying' | 'degraded' | 'stuck' | 'imagePull' | 'crashLoop';
 
 interface FakeDeployment {
   name: string;
@@ -280,8 +283,13 @@ export class FakeArgoCluster {
         name: app.slug,
         image: parsed.image,
         replicas: parsed.replicas,
-        ready: behavior === 'imagePull' ? 0 : parsed.replicas,
-        podFailure: behavior === 'imagePull' ? 'ImagePullBackOff' : undefined,
+        ready: behavior === 'imagePull' || behavior === 'crashLoop' ? 0 : parsed.replicas,
+        podFailure:
+          behavior === 'imagePull'
+            ? 'ImagePullBackOff'
+            : behavior === 'crashLoop'
+              ? 'CrashLoopBackOff'
+              : undefined,
         restarts: prev?.restarts ?? 0,
       });
       if (!this.pvcs.has(app.namespace)) this.pvcs.set(app.namespace, new Set());
@@ -290,7 +298,8 @@ export class FakeArgoCluster {
     app.applied = manifests;
     app.drift = false;
     app.syncStatus = 'Synced';
-    app.healthStatus = behavior === 'healthy' ? 'Healthy' : 'Degraded';
+    app.healthStatus =
+      behavior === 'healthy' ? 'Healthy' : behavior === 'crashLoop' ? 'Progressing' : 'Degraded';
     app.opState = { ...base, phase: 'Succeeded', message: 'successfully synced (all tasks run)' };
   }
 
@@ -342,12 +351,21 @@ export class FakeArgoCluster {
         name: `${d.name}-5d9c7b6f4-x1y2z`,
         labels: { 'app.kubernetes.io/name': d.name, 'app.kubernetes.io/instance': d.name },
       },
+      spec: { containers: [{ image: d.image }] },
       status: {
         containerStatuses: [
           {
             restartCount: d.restarts,
             state: d.podFailure
-              ? { waiting: { reason: d.podFailure, message: 'Back-off pulling image' } }
+              ? {
+                  waiting: {
+                    reason: d.podFailure,
+                    message:
+                      d.podFailure === 'CrashLoopBackOff'
+                        ? 'back-off 40s restarting failed container'
+                        : 'Back-off pulling image',
+                  },
+                }
               : { running: {} },
           },
         ],
