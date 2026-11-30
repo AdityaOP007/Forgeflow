@@ -20,6 +20,7 @@ import { createSyncSteps } from '../workflows/steps/sync.js';
 import { RealGitHubClient } from '../github/client.js';
 import { RealK8sRunner } from '../k8s/exec.js';
 import { reconcileEnvironments } from '../k8s/reconciler.js';
+import { checkArgoCd, checkGhcr, recordSystemCheck } from './integration-checks.js';
 import { hasInProgressCiRuns, syncAllServicesCiRuns } from '../modules/ci/service.js';
 import { db } from '../db/client.js';
 
@@ -114,6 +115,7 @@ export function createWorker(options: WorkerOptions = {}) {
   let staleTimer: NodeJS.Timeout | null = null;
   let ciSyncTimer: NodeJS.Timeout | null = null;
   let reconcileTimer: NodeJS.Timeout | null = null;
+  let integrationTimer: NodeJS.Timeout | null = null;
 
   async function pollOnce(): Promise<boolean> {
     if (isShuttingDown) return false;
@@ -204,6 +206,25 @@ export function createWorker(options: WorkerOptions = {}) {
       }
     }, env.RECONCILE_INTERVAL_MS);
 
+    // Integration checks for the Settings page: Argo CD every minute, GHCR every 5 minutes.
+    let integrationTick = 0;
+    const runIntegrationChecks = async () => {
+      try {
+        await recordSystemCheck(
+          'argocd',
+          await checkArgoCd(gitopsDeps.getK8sRunner, gitopsDeps.getArgoNamespace())
+        );
+        if (integrationTick % 5 === 0) {
+          await recordSystemCheck('ghcr', await checkGhcr(deployDeps.getGhcrCredentials()));
+        }
+      } catch (err) {
+        console.error(`[Worker ${workerId}] Integration checks failed:`, err);
+      }
+      integrationTick++;
+    };
+    void runIntegrationChecks();
+    integrationTimer = setInterval(() => void runIntegrationChecks(), 60_000);
+
     // Main poll loop (one run at a time)
     while (isRunning && !isShuttingDown) {
       try {
@@ -237,6 +258,10 @@ export function createWorker(options: WorkerOptions = {}) {
     if (reconcileTimer) {
       clearInterval(reconcileTimer);
       reconcileTimer = null;
+    }
+    if (integrationTimer) {
+      clearInterval(integrationTimer);
+      integrationTimer = null;
     }
 
     if (currentRunId) {

@@ -1,4 +1,6 @@
 import type {
+  IntegrationsStatusResponse,
+  SyncEnvironmentResponse,
   MetricsRange,
   ObservabilitySummaryResponse,
   ServiceMetricsResponse,
@@ -375,4 +377,18 @@ export async function fetchServiceMetrics(
   return apiRequest<ServiceMetricsResponse>(
     `/api/services/${serviceId}/environments/${environment}/metrics?range=${range}`
   );
+}
+
+export async function syncEnvironment(
+  serviceId: string,
+  environment: EnvironmentName
+): Promise<SyncEnvironmentResponse> {
+  return apiRequest<SyncEnvironmentResponse>(
+    `/api/services/${serviceId}/environments/${environment}/sync`,
+    { method: 'POST' }
+  );
+}
+
+export async function fetchIntegrationsStatus(): Promise<IntegrationsStatusResponse> {
+  return apiRequest<IntegrationsStatusResponse>('/api/integrations/status');
 }

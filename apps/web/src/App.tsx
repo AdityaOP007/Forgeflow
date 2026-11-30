@@ -13,7 +13,8 @@ import { WorkflowDetailPage } from './pages/workflow-detail-page';
 import { DeploymentsPage } from './pages/deployments-page';
 import { ActivityLogsPage } from './pages/activity-logs-page';
 import { ObservabilityPage } from './pages/observability-page';
-import { ComingSoonPage } from './pages/coming-soon-page';
+import { ApprovalsPage } from './pages/approvals-page';
+import { SettingsPage } from './pages/settings-page';
 import { Skeleton } from './components/ui/skeleton';
 import { ErrorBoundary } from './components/error-boundary';
 import { ApiError } from './lib/api-client';
@@ -61,20 +62,10 @@ function AppRouter() {
         <Route path="/workflows/:id" element={<WorkflowDetailPage />} />
         <Route path="/deployments" element={<DeploymentsPage />} />
 
+        <Route path="/approvals" element={<ApprovalsPage />} />
         <Route path="/observability" element={<ObservabilityPage />} />
         <Route path="/activity" element={<ActivityLogsPage />} />
-        <Route
-          path="/settings"
-          element={
-            <ComingSoonPage
-              title="Platform Settings"
-              description="Integrations status for GitHub, GHCR, Argo CD, and Prometheus."
-              phase="Phase 4: Platform Settings & Integrations"
-              phaseNumber={4}
-              icon="settings"
-            />
-          }
-        />
+        <Route path="/settings" element={<SettingsPage />} />
 
         {/* Fallback Catch-All */}
         <Route path="*" element={<Navigate to="/dashboard" replace />} />

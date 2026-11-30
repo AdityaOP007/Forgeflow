@@ -1,6 +1,6 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Layers,
   CheckCircle2,
@@ -10,7 +10,9 @@ import {
   Check,
   AlertCircle,
   RefreshCw,
+  ShieldCheck,
 } from 'lucide-react';
+import { Badge } from '../components/ui/badge';
 import { useAppAuth } from '../context/auth-context';
 import {
   fetchDashboardSummary,
@@ -93,6 +95,8 @@ export function DashboardPage() {
   const hasSucceededDeployment = Boolean(
     (deploymentsData?.total ?? 0) > 0 || summary.healthyCount > 0
   );
+  const stagingEnv = summary.environments.find((e) => e.name === 'staging');
+  const productionEnv = summary.environments.find((e) => e.name === 'production');
   const checklist = [
     {
       title: 'Connect GitHub',
@@ -107,9 +111,20 @@ export function DashboardPage() {
       done: hasReadyService,
     },
     {
-      title: 'Deploy to environment',
-      description: 'Deploy a built container image to the local Kubernetes development environment',
+      title: 'Deploy to development',
+      description: 'Deploy a CI-verified image through GitOps to forgeflow-dev',
       done: hasSucceededDeployment,
+    },
+    {
+      title: 'Promote to staging',
+      description:
+        'Deploy the same commit to staging; production only accepts commits proven there',
+      done: (stagingEnv?.deployedServices ?? 0) > 0,
+    },
+    {
+      title: 'Release to production',
+      description: 'Request a production deploy and approve it on the Approvals page',
+      done: (productionEnv?.deployedServices ?? 0) > 0,
     },
   ];
 
@@ -184,6 +199,72 @@ export function DashboardPage() {
         </Card>
       </div>
 
+      {/* Approvals and environments */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <Card
+          className={`border-slate-800 bg-slate-900/60 ${
+            summary.pendingApprovals > 0 ? 'border-amber-500/40' : ''
+          }`}
+        >
+          <CardHeader className="flex flex-row items-center justify-between pb-2 space-y-0">
+            <CardTitle className="text-sm font-medium text-slate-300">Pending approvals</CardTitle>
+            <ShieldCheck className="h-4 w-4 text-amber-400" />
+          </CardHeader>
+          <CardContent>
+            <div
+              className={`text-3xl font-bold ${
+                summary.pendingApprovals > 0 ? 'text-amber-300' : 'text-white'
+              }`}
+            >
+              {summary.pendingApprovals}
+            </div>
+            <p className="text-xs text-slate-500 mt-1">
+              Production changes waiting for a decision.{' '}
+              <Link to="/approvals" className="text-indigo-400 hover:underline">
+                Review
+              </Link>
+            </p>
+          </CardContent>
+        </Card>
+        <Card className="border-slate-800 bg-slate-900/60 lg:col-span-2">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium text-slate-300">
+              Environments by status
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {summary.environments.map((e) => (
+              <div key={e.name} className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="w-28 capitalize text-slate-200">{e.name}</span>
+                {e.deployedServices === 0 ? (
+                  <span className="text-xs text-slate-500">nothing deployed</span>
+                ) : (
+                  (['healthy', 'degraded', 'drifted', 'failed', 'unknown'] as const)
+                    .filter((st) => e.statusCounts[st] > 0)
+                    .map((st) => (
+                      <Badge
+                        key={st}
+                        variant={
+                          st === 'healthy'
+                            ? 'healthy'
+                            : st === 'failed'
+                              ? 'failed'
+                              : st === 'unknown'
+                                ? 'unknown'
+                                : 'degraded'
+                        }
+                        className="capitalize"
+                      >
+                        {e.statusCounts[st]} {st}
+                      </Badge>
+                    ))
+                )}
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      </div>
+
       {/* Get Started Checklist (computed from real data) */}
       <Card className="border-slate-800 bg-slate-900/40 p-6">
         <h2 className="text-base font-semibold text-white mb-1">Get Started with ForgeFlow</h2>
@@ -191,7 +272,7 @@ export function DashboardPage() {
           Follow these milestones to bring your first service to production.
         </p>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-5 gap-4">
           {checklist.map((item, index) => (
             <div
               key={item.title}

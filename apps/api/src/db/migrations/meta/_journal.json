@@ -43,6 +43,13 @@
       "when": 1795968034522,
       "tag": "0005_soft_pestilence",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796031699248,
+      "tag": "0006_flashy_ender_wiggin",
+      "breakpoints": true
     }
   ]
 }

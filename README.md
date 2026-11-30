@@ -4,6 +4,8 @@ ForgeFlow is an Internal Developer Platform (IDP) web portal that empowers engin
 
 ## Current Status
 
+> **Phase 4F (Web, docs & demo)**: service pages show development, staging and production cards (Argo CD sync and health, drift, version, replicas, restarts, application link, Deploy/Sync/Undeploy); an **Approvals** page (approve with a comment, reject with a required reason, withdraw); **Observability** charts; **Settings** with live integration checks (GitHub, GHCR, Argo CD, Prometheus) and an environments overview; the dashboard shows pending approvals and environments by status. See [`docs/demo.md`](docs/demo.md).
+>
 > **Phase 4E (Observability)**: template `python-fastapi@1.2.0` serves Prometheus `/metrics` (`http_requests_total{method,route,status}`, `http_request_duration_seconds{method,route}`; route = matched route template, `/metrics` and `/health*` excluded). `pnpm k8s:monitoring` installs one Prometheus v3.16.0 (24h retention, emptyDir) in `forgeflow-monitoring` on `http://127.0.0.1:30120`, scraping annotated pods in the three environment namespaces. The API reads it over HTTP with fixed query templates only: `GET /api/services/:id/environments/:env/metrics?range=1h|6h|24h` and `GET /api/observability/summary` (unreachable or empty Prometheus returns `available: false` with a reason, never a 500). `pnpm obs:traffic http://127.0.0.1:<port> [count]` sends sample traffic.
 >
 > **Phase 4D (Environments & Approvals)**: development, staging and production environments (namespaces `forgeflow-dev`, `forgeflow-staging`, `forgeflow-production`, each on its own NodePort from 30080-30119). Every production change (deploy, rollback, undeploy) becomes a `pending_approval` request that an admin approves (`POST /api/deployments/:id/approve`) or rejects with a reason (`POST /api/deployments/:id/reject`); the requester can withdraw it (`POST /api/deployments/:id/cancel`); `GET /api/approvals?status=` lists requests. Promotion gate: a production deploy needs the same commit to have succeeded in staging (`409 NOT_PROMOTED`). `APPROVAL_DISTINCT_APPROVER=true` forbids self-approval (`403 SELF_APPROVAL_NOT_ALLOWED`); it defaults to `false` in local single-user mode.
@@ -110,9 +112,8 @@ WORKER_POLL_MS=1000
 
 ```bash
 pnpm k8s:doctor        # Verify docker, kind, kubectl, helm, and port availability
-pnpm k8s:up            # Create kind-forgeflow cluster, forgeflow-dev namespace, RBAC, and secrets/worker-kubeconfig.yaml
-pnpm k8s:verify-rbac   # Confirm worker ServiceAccount permissions in forgeflow-dev and denial outside it
-pnpm k8s:status        # Inspect cluster nodes, pods, and Helm releases
+pnpm k8s:up            # Create kind-forgeflow cluster, the three environment namespaces, worker RBAC, and secrets/worker-kubeconfig.yaml
+pnpm k8s:verify-rbac   # Confirm the worker's permissions per namespace and denial everywhere else
 pnpm k8s:down          # Tear down kind-forgeflow when finished
 ```
 
@@ -143,7 +144,48 @@ PROMETHEUS_URL=http://127.0.0.1:30120  # Phase 4E: Prometheus installed by pnpm 
 
 4. **Full Local Dev Flow**:
    - Run `pnpm dev` to start Postgres, run migrations/seeds, and launch API (`127.0.0.1:4000`), worker, and Web UI (`localhost:5173`).
-   - Scaffold a service with template `fastapi-service` (`1.1.0+`), wait for GitHub Actions `CI` and `Publish Image` to succeed, then deploy to `development` from the service's **Deployments** tab (exposing `http://127.0.0.1:30080`–`30089`).
+   - Scaffold a service with template `python-fastapi` (`1.2.0` exposes `/metrics`), wait for GitHub Actions `CI` and `Publish Image` to succeed, then deploy from the service's **Deployments** tab (applications are exposed on `http://127.0.0.1:30080`–`30119`).
+
+### 7. Phase 4 Setup: GitOps, Environments, Approvals & Observability
+
+**Machine:** Docker with about **2 GB of RAM free for the kind node** (measured about 1.7 GB with
+Argo CD, Prometheus and three environments of two services running), plus the API, worker, web dev
+server and a browser. Ports used on `127.0.0.1` only: `4000` (API), `5173` (web), `5432`
+(Postgres), `30080`–`30119` (applications, unique across environments), `30120` (Prometheus).
+
+1. **GitOps repository and the second GitHub App** (details in [`docs/gitops-setup.md`](docs/gitops-setup.md)):
+
+```bash
+pnpm gitops:bootstrap   # private forgeflow-aditya/forgeflow-gitops
+# Create the read-only GitHub App "forgeflow-argocd" (Contents: read-only), install it ONLY on
+# forgeflow-gitops, save its key in ./secrets/argocd-app.pem and set in apps/api/.env:
+#   ARGOCD_GITHUB_APP_ID, ARGOCD_GITHUB_APP_INSTALLATION_ID, ARGOCD_GITHUB_APP_PRIVATE_KEY_PATH
+```
+
+2. **Argo CD (core mode, pinned) and monitoring:**
+
+```bash
+pnpm gitops:install     # Argo CD core into the argocd namespace
+pnpm gitops:connect     # repository Secret for forgeflow-gitops (GitHub App 2, read-only)
+pnpm gitops:apply       # AppProject "forgeflow" + ApplicationSet "forgeflow-services"
+pnpm k8s:monitoring     # Prometheus v3.16.0 in forgeflow-monitoring on 127.0.0.1:30120
+```
+
+3. **Start ForgeFlow** with `pnpm dev`, open **Settings** and check that GitHub App, GHCR image
+   pulls, Argo CD and Prometheus are **Connected**.
+
+4. **The complete local flow** (step by step in [`docs/demo.md`](docs/demo.md)): create a service →
+   CI publishes an image → deploy to development → deploy to staging → request production (needs an
+   approval on the **Approvals** page; only commits that succeeded in staging are accepted) →
+   send traffic with `pnpm obs:traffic http://127.0.0.1:<port>` → watch the **Observability** page →
+   break it (scale to 0, or a forbidden manifest) and recover with **Sync** or a revert.
+
+Operations: [`docs/runbooks/argocd-stuck.md`](docs/runbooks/argocd-stuck.md),
+[`docs/runbooks/gitops-repo-recovery.md`](docs/runbooks/gitops-repo-recovery.md),
+[`docs/runbooks/rotate-credentials.md`](docs/runbooks/rotate-credentials.md),
+[`docs/runbooks/cluster-reset.md`](docs/runbooks/cluster-reset.md),
+[`docs/runbooks/deploy-stuck.md`](docs/runbooks/deploy-stuck.md). Design:
+[`docs/architecture.md`](docs/architecture.md), [`docs/threat-model.md`](docs/threat-model.md).
 
 ---
 

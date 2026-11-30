@@ -152,7 +152,19 @@ export interface ApiError {
 }
 
 // ─── Dashboard summary ──────────────────────────────────────────────
+export interface EnvironmentOverviewItem {
+  name: EnvironmentName;
+  namespace: string;
+  /** Services with something deployed in this environment. */
+  deployedServices: number;
+  statusCounts: Record<EnvironmentStatus, number>;
+  nodePorts: number[];
+}
+
 export interface DashboardSummary {
+  /** Production requests waiting for a decision. */
+  pendingApprovals: number;
+  environments: EnvironmentOverviewItem[];
   totalServices: number;
   healthyCount: number;
   unhealthyCount: number;
@@ -692,4 +704,26 @@ export interface ObservabilitySummaryResponse {
   prometheusAvailable: boolean;
   reason?: string;
   data: ObservabilitySummaryItem[];
+}
+
+// ─── Integrations status (Phase 4F) ──────────────────────────────────
+export const IntegrationName = z.enum(['github', 'ghcr', 'argocd', 'prometheus']);
+export type IntegrationName = z.infer<typeof IntegrationName>;
+
+export type IntegrationState = 'ok' | 'error' | 'not_configured' | 'unknown';
+
+export interface IntegrationCheck {
+  name: IntegrationName;
+  label: string;
+  state: IntegrationState;
+  message: string;
+  /** When the check ran (ISO); null when it has never run. */
+  checkedAt: string | null;
+  /** Who runs it: the API, or the worker (which holds the cluster and GHCR credentials). */
+  source: 'api' | 'worker';
+  details: Record<string, string | number | boolean>;
+}
+
+export interface IntegrationsStatusResponse {
+  checks: IntegrationCheck[];
 }

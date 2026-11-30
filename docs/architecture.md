@@ -172,37 +172,137 @@ sequenceDiagram
 
 ---
 
-## Phase 3 Deployment, Trust Boundaries & Reconcilers
+## Phase 4: GitOps Deployments, Environments, Approvals & Observability
 
-### Deploy Sequence
+Since Phase 4 a deploy is a Git commit that Argo CD applies. ForgeFlow renders manifests, commits
+them to `forgeflow-gitops`, waits for Argo CD, then verifies the workload itself. Helm is used only
+to render (`helm template`); nothing is installed with Helm any more.
+
+### GitOps deploy sequence
 
 ```mermaid
 sequenceDiagram
     participant UI as Web Portal
     participant API as Express API
     participant DB as PostgreSQL
-    participant Worker as Workflow Worker
-    participant GH as GitHub API
-    participant K8s as kind-forgeflow (forgeflow-dev)
+    participant W as Worker
+    participant GH as GitHub (forgeflow-gitops)
+    participant Argo as Argo CD (core)
+    participant K8s as Environment namespace
 
-    UI->>API: POST /api/services/:id/deployments { environment: "development", commitSha? }
-    API->>DB: Insert deployment (queued), workflow_run (deploy, queued), 4 steps
-    API-->>UI: 202 { deploymentId, workflowId, status: "queued" }
-    Worker->>DB: claimNext() via FOR UPDATE SKIP LOCKED
-    Worker->>GH: preflight: verify cluster reachable, chart, GHCR vars, & Publish Image CI success
-    Worker->>K8s: prepare: allocate NodePort (30080-30089), upsert GHCR pull & DB secrets
-    Worker->>K8s: deploy: helm upgrade --install --atomic (timeout=DEPLOY_TIMEOUT_SECONDS)
-    Worker->>K8s: verify: check Deployment readyReplicas, image tag, and HTTP /health/ready
-    Worker->>DB: Update environments (healthy, url, observed_*), mark deployment & workflow succeeded
+    UI->>API: POST /api/services/:id/deployments { environment, commitSha? }
+    API->>DB: deployment (queued) + workflow run, in one transaction
+    Note over API,DB: production: deployment (pending_approval) + approval row, no workflow
+    W->>DB: claimNext() (FOR UPDATE SKIP LOCKED)
+    W->>GH: preflight: cluster, chart, GHCR vars (names only), CI re-check, image ref, repo, Argo pods, ApplicationSet
+    W->>K8s: prepare: NodePort 30080-30119, db + pull Secrets via kubectl apply -f - (stdin)
+    W->>W: render: helm template (no Secret objects, no secret values)
+    W->>GH: commit services/<slug>/<env>/{manifests.yaml,config.json} (one non-force commit, trailers)
+    Argo->>GH: poll (30 s) - ApplicationSet creates/updates <slug>-<env>
+    Argo->>K8s: automated sync (prune, no selfHeal)
+    W->>Argo: sync_wait: synced revision = our commit, Synced + Healthy, operation Succeeded
+    W->>K8s: verify: image tag = CI commit, ready replicas, HTTP /health/ready
+    W->>DB: environment healthy, deployment succeeded
 ```
 
-### API vs Worker Trust Boundary & Restricted Kubeconfig
+- **Rollback** is a new commit restoring the earlier image (only the previously current deployment
+  becomes `rolled_back`). **Undeploy** commits the removal of the directory, waits for the
+  Application to disappear, then deletes the PVC and Secrets by label.
+- **Sync** (`POST /api/services/:id/environments/:env/sync`) patches the Application with a sync
+  operation built by code, then waits like a deploy.
+- **Environment status** (pure function, `apps/api/src/gitops/status.ts`): `healthy`, `degraded`,
+  `drifted` (OutOfSync at the current gitops head with no sync running), `failed` (Degraded/Missing,
+  failed sync, no ready replicas, image pull or crash loops, desired 0) or `unknown` (cluster
+  unreachable; a good status is never overwritten). The worker's reconciler writes it every
+  `RECONCILE_INTERVAL_MS`.
 
-- **API process (`apps/api/src/index.ts`)**: Handles HTTP requests, RBAC, Zod validation, webhook HMAC verification, and database writes. It does **not** hold cluster credentials or execute `kubectl`/`helm`.
-- **Worker process (`apps/api/src/worker/index.ts`)**: Claims `scaffold`, `deploy`, and `undeploy` jobs from PostgreSQL and interacts with `kind-forgeflow` exclusively through `secrets/worker-kubeconfig.yaml` (scoped to the `forgeflow-worker` ServiceAccount in `forgeflow-dev`).
-- **Restricted RBAC**: `infrastructure/kubernetes/rbac.yaml` grants `forgeflow-worker` namespace-scoped permissions inside `forgeflow-dev` only (Deployments, Services, Pods, Secrets, ConfigMaps, PVCs, ReplicaSets, Events) and no cluster-admin or cross-namespace access.
+### Environments
 
-### CI & Cluster Reconcilers
+| Environment | Namespace              | Changes                                                  |
+| :---------- | :--------------------- | :------------------------------------------------------- |
+| development | `forgeflow-dev`        | direct                                                   |
+| staging     | `forgeflow-staging`    | direct                                                   |
+| production  | `forgeflow-production` | approval required; commit must have succeeded in staging |
 
-- **CI Sync Reconciler**: Periodically polls GitHub Actions workflow runs and jobs for ready services so `ci_runs` stays current even when local webhooks are not forwarded.
-- **Cluster Health Reconciler** (`RECONCILE_INTERVAL_MS`): Periodically queries `forgeflow-dev` Deployments and Pods via `KUBECONFIG_WORKER_PATH` and updates `environments.status` (`healthy`, `degraded`, `failed`, `unknown`), `observed_image`, `observed_replicas`, `observed_ready_replicas`, `last_observed_at`, and `last_observed_error`.
+Environment rows are created on first use. NodePorts come from one pool (30080–30119) shared by all
+environments and are released on undeploy.
+
+### Approval state machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending_approval: production change requested
+    [*] --> queued: development / staging change
+    pending_approval --> queued: admin approves (workflow enqueued in the same transaction)
+    pending_approval --> rejected: admin rejects (reason required)
+    pending_approval --> cancelled: requester withdraws
+    queued --> in_progress
+    queued --> cancelled
+    in_progress --> succeeded
+    in_progress --> failed
+    in_progress --> cancelled
+    succeeded --> rolled_back
+    rejected --> [*]
+```
+
+- `deployments.action` is `deploy`, `rollback` or `undeploy`; all three go through this machine.
+- A partial unique index allows one `pending_approval`/`queued`/`in_progress` change per
+  environment, so an open request blocks other changes (including Sync) for that environment only.
+- The `approvals` row records requester, decider, decision and reason; decisions use
+  compare-and-set on `decision = 'pending'`, so a second approval gets 409 and never a second
+  workflow. `APPROVAL_DISTINCT_APPROVER=true` forbids self-approval.
+
+### Observability data path
+
+```mermaid
+flowchart LR
+    svc["Service pod (template 1.2.0)\n/metrics"] -->|scrape every 15 s| prom["Prometheus v3.16.0\nforgeflow-monitoring\n127.0.0.1:30120"]
+    prom -->|fixed PromQL over HTTP| api["API\n/api/services/:id/environments/:env/metrics\n/api/observability/summary"]
+    rec["Worker reconciler\n(restarts, replicas)"] --> db[(PostgreSQL)]
+    db --> api
+    api --> ui["Observability page"]
+```
+
+- Pods opt in with `prometheus.io/scrape|port|path` annotations (chart 0.3.0, enabled for template
+  1.2.0+). Prometheus discovers pods only in the three environment namespaces.
+- The API never accepts PromQL; label values are validated. Unreachable or empty Prometheus gives
+  `available: false` and a reason. Restarts and replicas come from the worker's Kubernetes
+  observations, not from Prometheus.
+
+### Integration checks
+
+`GET /api/integrations/status` (Settings page): GitHub and Prometheus are checked by the API. Argo
+CD (pods, ApplicationSet, Applications) and GHCR (pull credentials accepted for a deployed image)
+need credentials only the worker has, so the worker checks them every minute (GHCR every five
+minutes) and writes `system_checks`; the API reports results older than five minutes as unknown.
+
+### Trust boundaries
+
+```mermaid
+flowchart TB
+    subgraph host["Developer machine (127.0.0.1 only)"]
+      web[Web UI :5173] --> api[API :4000\nno cluster credentials]
+      api --> db[(PostgreSQL)]
+      worker[Worker\nrestricted kubeconfig\nGitHub App 1 key\nGHCR pull token] --> db
+      api -->|HTTP, fixed queries| prom[Prometheus :30120]
+    end
+    worker -->|commits| gitops[(forgeflow-gitops)]
+    worker -->|namespaced Roles| k8s[kind cluster]
+    argo[Argo CD core\nGitHub App 2: read-only] -->|reads| gitops
+    argo -->|AppProject: 3 namespaces,\nno cluster-scoped, no Secrets| k8s
+```
+
+- **API**: HTTP, RBAC, validation, webhooks, database. No `kubectl`/`helm`, no cluster credentials.
+- **Worker**: the only process with the restricted kubeconfig (Roles in the three environment
+  namespaces and `argocd`), the scaffolding GitHub App key and the GHCR pull token. All
+  `kubectl`/`helm` calls go through the allowlist in `apps/api/src/k8s/exec.ts` without a shell.
+- **Argo CD**: applies only what is in Git, within the AppProject. Its own GitHub App can only read
+  the gitops repository.
+- Secrets never go in Git; the worker creates them in the target namespace via stdin.
+
+### CI & cluster reconcilers
+
+- **CI sync**: polls GitHub Actions runs and jobs so `ci_runs` stays current without webhooks.
+- **Cluster reconciler** (`RECONCILE_INTERVAL_MS`): reads Applications in `argocd` and workloads per
+  namespace, and writes `environments.status`, the `argocd_*` columns, `observed_*`,
+  `observed_restarts` and `last_observed_*`.

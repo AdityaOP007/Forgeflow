@@ -340,7 +340,17 @@ export const ciRuns = pgTable(
   ]
 );
 
-// 12. Webhook Deliveries table
+// 12. System checks: integration health the WORKER observes (it holds the cluster and GHCR
+// credentials; the API never does) and the API reads for the Settings page.
+export const systemChecks = pgTable('system_checks', {
+  name: text('name').primaryKey(), // 'argocd' | 'ghcr'
+  ok: boolean('ok').notNull(),
+  message: text('message').notNull(),
+  details: jsonb('details').$type<Record<string, unknown>>().default({}).notNull(),
+  checked_at: timestamp('checked_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+// 13. Webhook Deliveries table
 export const webhookDeliveries = pgTable('webhook_deliveries', {
   id: uuid('id').defaultRandom().primaryKey(),
   delivery_id: text('delivery_id').unique().notNull(),

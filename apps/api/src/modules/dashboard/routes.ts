@@ -1,8 +1,14 @@
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
-import type { DashboardSummary } from '@forgeflow/shared-types';
+import type {
+  DashboardSummary,
+  EnvironmentName,
+  EnvironmentOverviewItem,
+  EnvironmentStatus,
+} from '@forgeflow/shared-types';
+import { ENVIRONMENT_NAMESPACES } from '../../gitops/paths.js';
 import { db } from '../../db/client.js';
-import { services, environments, workflowRuns, ciRuns } from '../../db/schema.js';
+import { approvals, services, environments, workflowRuns, ciRuns } from '../../db/schema.js';
 import { count, eq, and, gte, inArray, isNotNull, sql } from 'drizzle-orm';
 
 export const dashboardRouter = Router();
@@ -84,7 +90,49 @@ dashboardRouter.get(
           and(eq(workflowRuns.status, 'failed'), gte(workflowRuns.created_at, twentyFourHoursAgo))
         );
 
+      const [{ value: pendingApprovals }] = await db
+        .select({ value: count() })
+        .from(approvals)
+        .where(eq(approvals.decision, 'pending'));
+
+      // Per-environment overview of what is deployed (environment rows without a deployed
+      // commit are requests or undeployed leftovers and do not count).
+      const envRows = await db
+        .select({
+          name: environments.name,
+          status: environments.status,
+          node_port: environments.node_port,
+        })
+        .from(environments)
+        .where(isNotNull(environments.deployed_commit_sha));
+      const emptyCounts = (): Record<EnvironmentStatus, number> => ({
+        healthy: 0,
+        degraded: 0,
+        drifted: 0,
+        failed: 0,
+        unknown: 0,
+      });
+      const overview: EnvironmentOverviewItem[] = (
+        Object.keys(ENVIRONMENT_NAMESPACES) as EnvironmentName[]
+      ).map((name) => {
+        const rows = envRows.filter((r) => r.name === name);
+        const statusCounts = emptyCounts();
+        for (const r of rows) statusCounts[r.status as EnvironmentStatus]++;
+        return {
+          name,
+          namespace: ENVIRONMENT_NAMESPACES[name],
+          deployedServices: rows.length,
+          statusCounts,
+          nodePorts: rows
+            .map((r) => r.node_port)
+            .filter((p): p is number => typeof p === 'number')
+            .sort((a, b) => a - b),
+        };
+      });
+
       res.json({
+        pendingApprovals: Number(pendingApprovals),
+        environments: overview,
         totalServices: Number(totalServices),
         healthyCount,
         unhealthyCount,

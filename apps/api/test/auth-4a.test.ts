@@ -502,6 +502,15 @@ describe('Audit Logs, Route Enumeration & Role Matrix', () => {
           ownerDevStatus: [200],
           adminStatus: [200],
         },
+        {
+          method: 'GET',
+          path: '/api/integrations/status',
+          unauthStatus: 401,
+          viewerStatus: [200],
+          otherDevStatus: [200],
+          ownerDevStatus: [200],
+          adminStatus: [200],
+        },
       ];
 
       const matrixSet = new Set(matrix.map((m) => `${m.method} ${m.path}`));

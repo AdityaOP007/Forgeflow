@@ -19,7 +19,6 @@ import {
   Layers,
   AlertCircle,
   Clock,
-  Rocket,
   GitFork,
   Terminal,
   Sliders,
@@ -30,6 +29,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useAppAuth } from '../context/auth-context';
+import { EnvironmentCard } from '../components/environment-card';
 import {
   createDeployment,
   deleteService,
@@ -39,6 +39,7 @@ import {
   fetchServiceCiRuns,
   fetchServiceDeployments,
   rollbackDeployment,
+  syncEnvironment,
   syncServiceCiRuns,
   undeployService,
   updateService,
@@ -66,7 +67,7 @@ import {
   TableCell,
 } from '../components/ui/table';
 import { Skeleton } from '../components/ui/skeleton';
-import { isSafeHttpsUrl, isSafeApplicationUrl } from '../lib/utils';
+import { isSafeHttpsUrl } from '../lib/utils';
 import type { DeploymentItem } from '@forgeflow/shared-types';
 
 export function ServiceDetailPage() {
@@ -78,7 +79,7 @@ export function ServiceDetailPage() {
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [isDeployDialogOpen, setIsDeployDialogOpen] = useState(false);
-  const [isUndeployDialogOpen, setIsUndeployDialogOpen] = useState(false);
+  const [undeployEnv, setUndeployEnv] = useState<EnvironmentName | null>(null);
   const [rollbackTarget, setRollbackTarget] = useState<DeploymentItem | null>(null);
   const [selectedCommitSha, setSelectedCommitSha] = useState('');
   const [deployEnv, setDeployEnv] = useState<EnvironmentName>('development');
@@ -119,8 +120,15 @@ export function ServiceDetailPage() {
   // Check edit & delete authorization
   const isOwner = Boolean(user?.id && service?.ownerId && user.id === service.ownerId);
   const canModify = role === 'admin' || (role === 'developer' && isOwner);
-  const devEnv = service?.environments?.find((e) => e.name === 'development');
-  const isDeployed = Boolean(devEnv?.deployedImage || devEnv?.deployedCommitSha);
+  const isDeployed = Boolean(
+    service?.environments?.some((e) => e.deployedImage || e.deployedCommitSha)
+  );
+  const openChangeFor = (envName: EnvironmentName) =>
+    deployments?.find(
+      (d) =>
+        d.environment === envName &&
+        (d.status === 'pending_approval' || d.status === 'queued' || d.status === 'in_progress')
+    );
   const hasActiveWorkflow = Boolean(
     service?.provisioningStatus === 'provisioning' ||
     service?.workflowRuns?.some((r) => r.status === 'queued' || r.status === 'running')
@@ -176,7 +184,6 @@ export function ServiceDetailPage() {
   const { data: approvalSettings } = useQuery({
     queryKey: ['approvalSettings'],
     queryFn: fetchApprovalSettings,
-    enabled: isDeployDialogOpen,
     staleTime: 60_000,
   });
   const deployNeedsApproval = Boolean(
@@ -261,12 +268,18 @@ export function ServiceDetailPage() {
   });
 
   const undeployMutation = useMutation({
-    mutationFn: () => undeployService(id || ''),
-    onSuccess: (res) => {
+    mutationFn: (envName: EnvironmentName) => undeployService(id || '', envName),
+    onSuccess: (res, envName) => {
       setDeployActionError(null);
-      setIsUndeployDialogOpen(false);
+      setUndeployEnv(null);
       queryClient.invalidateQueries({ queryKey: ['serviceDeployments', id] });
       queryClient.invalidateQueries({ queryKey: ['service', id] });
+      if (res.status === 'pending_approval') {
+        setDeployNoopNotice(
+          `Requested an undeploy of ${envName}; it runs once an admin approves it.`
+        );
+        return;
+      }
       if (res.workflowId) navigate(`/workflows/${res.workflowId}`);
     },
     onError: (err: Error & { status?: number }) => {
@@ -286,6 +299,17 @@ export function ServiceDetailPage() {
         setDeployActionError(err.message);
       }
     },
+  });
+
+  const syncMutation = useMutation({
+    mutationFn: (envName: EnvironmentName) => syncEnvironment(id || '', envName),
+    onSuccess: (res, envName) => {
+      setDeployActionError(null);
+      setDeployNoopNotice(`Sync of ${envName} started.`);
+      queryClient.invalidateQueries({ queryKey: ['service', id] });
+      navigate(`/workflows/${res.workflowId}`);
+    },
+    onError: (err: Error) => setDeployActionError(err.message),
   });
 
   const getHealthBadge = (health: EnvironmentStatus) => {
@@ -539,117 +563,37 @@ export function ServiceDetailPage() {
             </div>
           )}
 
-          {/* Development Environment Card */}
-          <Card className="border-slate-800 bg-slate-900/60">
-            <CardContent className="p-6 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <div className="flex items-center space-x-3">
-                    <h3 className="text-base font-semibold text-white">Development Environment</h3>
-                    {getHealthBadge(devEnv?.status ?? 'unknown')}
-                  </div>
-                  <p className="text-xs text-slate-400 font-mono mt-1">
-                    {devEnv?.cluster ?? 'kind-forgeflow'} / {devEnv?.namespace ?? 'forgeflow-dev'}
-                  </p>
-                </div>
+          {deployNoopNotice && (
+            <div className="p-2.5 rounded bg-emerald-950/30 border border-emerald-500/30 text-xs text-emerald-300">
+              {deployNoopNotice}
+            </div>
+          )}
 
-                {canModify && service.provisioningStatus === 'ready' && (
-                  <div className="flex items-center space-x-2">
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        setDeployActionError(null);
-                        setSelectedCommitSha('');
-                        setDeployEnv('development');
-                        setIsDeployDialogOpen(true);
-                      }}
-                      className="space-x-1.5"
-                    >
-                      <Rocket className="h-3.5 w-3.5" />
-                      <span>Deploy</span>
-                    </Button>
-                    {isDeployed && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setIsUndeployDialogOpen(true)}
-                        className="text-rose-300 border-rose-500/30 hover:bg-rose-950/30"
-                      >
-                        Undeploy
-                      </Button>
-                    )}
-                  </div>
+          {/* One card per environment */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            {(['development', 'staging', 'production'] as const).map((envName) => (
+              <EnvironmentCard
+                key={envName}
+                name={envName}
+                env={service.environments?.find((e) => e.name === envName)}
+                openChange={openChangeFor(envName)}
+                requiresApproval={Boolean(
+                  approvalSettings?.approvalRequiredEnvironments.includes(envName)
                 )}
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-4 pt-3 border-t border-slate-800 text-xs">
-                <div>
-                  <span className="text-slate-400 uppercase font-semibold block mb-1">
-                    Deployed Commit
-                  </span>
-                  <span className="font-mono text-slate-200">
-                    {devEnv?.deployedCommitSha
-                      ? devEnv.deployedCommitSha.slice(0, 7)
-                      : 'Not deployed'}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-400 uppercase font-semibold block mb-1">
-                    Endpoint
-                  </span>
-                  {isSafeApplicationUrl(devEnv?.url) ? (
-                    <div className="flex flex-wrap items-center gap-3">
-                      <a
-                        href={
-                          isSafeApplicationUrl(`${devEnv.url}/docs`)
-                            ? `${devEnv.url}/docs`
-                            : devEnv.url
-                        }
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-indigo-400 hover:underline font-mono inline-flex items-center space-x-1"
-                      >
-                        <span>Open application</span>
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    </div>
-                  ) : (
-                    <span className="text-slate-500">—</span>
-                  )}
-                </div>
-                <div>
-                  <span className="text-slate-400 uppercase font-semibold block mb-1">
-                    Replicas
-                  </span>
-                  <span className="font-mono text-slate-200">
-                    {devEnv?.observedReadyReplicas ?? 0} / {devEnv?.observedReplicas ?? 0} ready
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-400 uppercase font-semibold block mb-1">
-                    Last Observed
-                  </span>
-                  <span className="font-mono text-slate-400">
-                    {devEnv?.lastObservedAt
-                      ? new Date(devEnv.lastObservedAt).toLocaleTimeString()
-                      : 'Never'}
-                  </span>
-                </div>
-              </div>
-
-              {deployNoopNotice && (
-                <div className="p-2.5 rounded bg-emerald-950/30 border border-emerald-500/30 text-xs text-emerald-300">
-                  {deployNoopNotice}
-                </div>
-              )}
-
-              {devEnv?.lastObservedError && (
-                <div className="p-2.5 rounded bg-rose-950/30 border border-rose-500/30 text-xs text-rose-300 font-mono break-all">
-                  {devEnv.lastObservedError}
-                </div>
-              )}
-            </CardContent>
-          </Card>
+                canModify={canModify}
+                serviceReady={service.provisioningStatus === 'ready'}
+                syncing={syncMutation.isPending && syncMutation.variables === envName}
+                onDeploy={(e) => {
+                  setDeployActionError(null);
+                  setSelectedCommitSha('');
+                  setDeployEnv(e);
+                  setIsDeployDialogOpen(true);
+                }}
+                onUndeploy={(e) => setUndeployEnv(e)}
+                onSync={(e) => syncMutation.mutate(e)}
+              />
+            ))}
+          </div>
 
           {/* Deployment History Table */}
           <Card className="border-slate-800 bg-slate-900/60 overflow-hidden">
@@ -665,7 +609,7 @@ export function ServiceDetailPage() {
                     <TableRow>
                       <TableHead>Commit</TableHead>
                       <TableHead>Status</TableHead>
-                      <TableHead>Revision</TableHead>
+                      <TableHead>Approval</TableHead>
                       <TableHead>Created</TableHead>
                       <TableHead>Workflow</TableHead>
                       <TableHead className="text-right">Actions</TableHead>
@@ -694,15 +638,6 @@ export function ServiceDetailPage() {
                             <span className="ml-2 text-[11px] text-slate-500">
                               {dep.environment}
                             </span>
-                            {dep.approval && dep.approval.decision !== 'pending' && (
-                              <div
-                                className="text-[11px] text-slate-500 font-sans mt-0.5"
-                                title={dep.approval.reason ?? undefined}
-                              >
-                                {dep.approval.decision} by {dep.approval.decidedByName ?? 'unknown'}
-                                {dep.approval.reason ? `: ${dep.approval.reason}` : ''}
-                              </div>
-                            )}
                           </TableCell>
                           <TableCell>
                             <Badge
@@ -720,8 +655,34 @@ export function ServiceDetailPage() {
                               {dep.status.replace('_', ' ')}
                             </Badge>
                           </TableCell>
-                          <TableCell className="font-mono text-xs text-slate-400">
-                            {dep.helmRevision !== null ? `rev ${dep.helmRevision}` : '—'}
+                          <TableCell className="text-xs text-slate-400">
+                            {dep.approval ? (
+                              <div className="space-y-0.5" title={dep.approval.reason ?? undefined}>
+                                <div>
+                                  requested by{' '}
+                                  <span className="text-slate-200">
+                                    {dep.approval.requestedByName ?? 'unknown'}
+                                  </span>
+                                </div>
+                                {dep.approval.decision === 'pending' ? (
+                                  <div className="text-amber-300">waiting for approval</div>
+                                ) : (
+                                  <div>
+                                    {dep.approval.decision} by{' '}
+                                    <span className="text-slate-200">
+                                      {dep.approval.decidedByName ?? 'unknown'}
+                                    </span>
+                                    {dep.approval.reason && (
+                                      <span className="block max-w-[16rem] truncate italic">
+                                        “{dep.approval.reason}”
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-slate-600">not required</span>
+                            )}
                           </TableCell>
                           <TableCell className="font-mono text-xs text-slate-400">
                             {new Date(dep.createdAt).toLocaleString()}
@@ -1187,20 +1148,32 @@ export function ServiceDetailPage() {
       </Dialog>
 
       {/* Undeploy Confirmation Dialog */}
-      <Dialog open={isUndeployDialogOpen} onOpenChange={setIsUndeployDialogOpen}>
+      <Dialog open={undeployEnv !== null} onOpenChange={(open) => !open && setUndeployEnv(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle className="text-rose-400">Undeploy {service.name}</DialogTitle>
+            <DialogTitle className="text-rose-400">
+              Undeploy {service.name} from {undeployEnv}
+            </DialogTitle>
             <DialogDescription>
-              This will uninstall the Helm release and remove Kubernetes deployments, secrets, and
-              database PVC from <span className="font-mono text-slate-200">forgeflow-dev</span>.
+              This commits the removal of{' '}
+              <span className="font-mono text-slate-200">
+                services/{service.slug}/{undeployEnv}
+              </span>{' '}
+              to the GitOps repository; Argo CD then deletes the workload, and ForgeFlow deletes the
+              database volume and secrets in that namespace. The database data is lost.
+              {undeployEnv &&
+                approvalSettings?.approvalRequiredEnvironments.includes(undeployEnv) && (
+                  <span className="mt-2 block text-amber-300">
+                    This is a production change: it becomes a request that an admin must approve.
+                  </span>
+                )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button
               type="button"
               variant="outline"
-              onClick={() => setIsUndeployDialogOpen(false)}
+              onClick={() => setUndeployEnv(null)}
               disabled={undeployMutation.isPending}
             >
               Cancel
@@ -1208,7 +1181,7 @@ export function ServiceDetailPage() {
             <Button
               type="button"
               variant="destructive"
-              onClick={() => undeployMutation.mutate()}
+              onClick={() => undeployEnv && undeployMutation.mutate(undeployEnv)}
               disabled={undeployMutation.isPending}
             >
               {undeployMutation.isPending ? 'Undeploying...' : 'Confirm Undeploy'}

@@ -11,7 +11,10 @@ import {
   Terminal,
   ChevronRight,
   GitBranch,
+  ShieldCheck,
 } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { fetchDashboardSummary } from '../../lib/api-client';
 import { useAppAuth } from '../../context/auth-context';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
@@ -20,6 +23,12 @@ export function AppShell() {
   const { user, role } = useAppAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const { data: summary } = useQuery({
+    queryKey: ['dashboardSummary'],
+    queryFn: fetchDashboardSummary,
+    refetchInterval: 15000,
+  });
+  const pendingApprovals = summary?.pendingApprovals ?? 0;
 
   // Generate breadcrumb items from path
   const pathSegments = location.pathname.split('/').filter(Boolean);
@@ -97,6 +106,19 @@ export function AppShell() {
             <NavLink to="/deployments" className={navLinkClasses}>
               <Rocket className="h-4 w-4" />
               <span>Deployments</span>
+            </NavLink>
+
+            <NavLink to="/approvals" className={navLinkClasses}>
+              <ShieldCheck className="h-4 w-4" />
+              <span>Approvals</span>
+              {pendingApprovals > 0 && (
+                <span
+                  className="ml-auto rounded-full bg-amber-500/20 px-1.5 text-[10px] font-semibold text-amber-300"
+                  aria-label={`${pendingApprovals} pending`}
+                >
+                  {pendingApprovals}
+                </span>
+              )}
             </NavLink>
 
             <NavLink to="/observability" className={navLinkClasses}>

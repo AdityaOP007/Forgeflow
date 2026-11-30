@@ -533,6 +533,30 @@ describe('ForgeFlow API — Checkpoint 1C Comprehensive Test Suite', () => {
         .set('Authorization', 'Bearer dev-owner-token');
       expect(res.status).toBe(200);
       expect(res.body).toEqual({
+        pendingApprovals: 0,
+        environments: [
+          {
+            name: 'development',
+            namespace: 'forgeflow-dev',
+            deployedServices: 0,
+            statusCounts: { healthy: 0, degraded: 0, drifted: 0, failed: 0, unknown: 0 },
+            nodePorts: [],
+          },
+          {
+            name: 'staging',
+            namespace: 'forgeflow-staging',
+            deployedServices: 0,
+            statusCounts: { healthy: 0, degraded: 0, drifted: 0, failed: 0, unknown: 0 },
+            nodePorts: [],
+          },
+          {
+            name: 'production',
+            namespace: 'forgeflow-production',
+            deployedServices: 0,
+            statusCounts: { healthy: 0, degraded: 0, drifted: 0, failed: 0, unknown: 0 },
+            nodePorts: [],
+          },
+        ],
         totalServices: 0,
         healthyCount: 0,
         unhealthyCount: 0,
@@ -545,9 +569,11 @@ describe('ForgeFlow API — Checkpoint 1C Comprehensive Test Suite', () => {
       expect(Object.keys(res.body).sort()).toEqual([
         'activeDeployments',
         'activeWorkflows',
+        'environments',
         'failedBuilds',
         'failedWorkflows',
         'healthyCount',
+        'pendingApprovals',
         'totalServices',
         'unhealthyCount',
         'unknownCount',
@@ -661,7 +687,14 @@ describe('ForgeFlow API — Checkpoint 1C Comprehensive Test Suite', () => {
         .get('/api/dashboard/summary')
         .set('Authorization', 'Bearer dev-owner-token');
       expect(res.status).toBe(200);
+      expect(res.body.pendingApprovals).toBe(0);
+      // Neither production row has a deployed commit, so nothing counts as deployed there.
+      expect(
+        res.body.environments.map((e: { deployedServices: number }) => e.deployedServices)
+      ).toEqual([0, 0, 0]);
       expect(res.body).toEqual({
+        pendingApprovals: 0,
+        environments: res.body.environments,
         totalServices: 2,
         healthyCount: 1,
         unhealthyCount: 1,
