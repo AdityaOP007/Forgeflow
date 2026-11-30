@@ -16,7 +16,7 @@ ForgeFlow is an Internal Developer Platform (IDP) web portal that empowers engin
 >
 > **Phase 1 (Foundation and Service Catalog)**: PostgreSQL persistence with Drizzle ORM, local admin mode with server-side RBAC (`admin`, `developer`, `viewer`), service catalog CRUD, architecture templates, dashboard overview, and comprehensive API testing.
 >
-> **Note on Authentication**: Real authentication is deferred to a final step. The platform currently runs in **local single-user mode** as a single built-in local admin user (`admin@forgeflow.local`, role: `admin`), meaning anyone who can reach `127.0.0.1:4000` is an admin. The Clerk authentication implementation is preserved in git tag `phase-4a-clerk` (and the earlier Phase 1 snapshot in `phase-1-clerk`) for reintroduction in the final step.
+> **Note on Authentication**: ForgeFlow has no sign-in, by design. The platform runs in **local single-user mode** as a single built-in local admin user (`admin@forgeflow.local`, role: `admin`), meaning anyone who can reach `127.0.0.1:4000` is an admin. The `phase-4a-clerk` and `phase-1-clerk` git tags hold an earlier Clerk experiment; it is not part of the project.
 
 ---
 
@@ -228,7 +228,7 @@ In local development mode:
 - The application runs as a single built-in local admin user (`name: "Local Admin"`, `email: "admin@forgeflow.local"`, `role: "admin"`).
 - Incoming `Authorization` headers are ignored.
 - The API explicitly binds to `127.0.0.1` and fails immediately if `NODE_ENV === 'production'`.
-- The database schema retains the `clerk_id` column (`users.clerk_id = 'local-admin'`) as an external identity placeholder for future enterprise auth integrations.
+- The database schema retains the `clerk_id` column (`users.clerk_id = 'local-admin'`) as the identifier of the built-in local user (`local-admin`); the column name is historical.
 - There is **no client-side role switcher** in the UI. If a developer wants to test `viewer` or `developer` permissions, they can change the role in the database directly:
 
 ```sql

@@ -238,7 +238,8 @@ export function SettingsPage() {
             {approvalSettings.data?.singleUserMode && (
               <p>
                 There is no sign-in yet: every request acts as the built-in local admin, and the API
-                listens on 127.0.0.1 only. Real authentication returns at the end of the project.
+                listens on 127.0.0.1 only. This is the intended design: ForgeFlow is a local,
+                single-user platform.
               </p>
             )}
             <p>

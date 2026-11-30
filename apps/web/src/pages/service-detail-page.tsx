@@ -1019,8 +1019,8 @@ export function ServiceDetailPage() {
 
           {deployNeedsApproval && approvalSettings?.singleUserMode && (
             <div className="p-3 rounded bg-indigo-950/30 border border-indigo-500/30 text-xs text-indigo-200">
-              Single-user mode: you can approve your own requests; four-eyes enforcement arrives
-              with authentication
+              Single-user mode: you can approve your own requests. The four-eyes rule only applies
+              when requests come from distinct users.
             </div>
           )}
 

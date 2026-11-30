@@ -5,11 +5,11 @@ ForgeFlow is an Internal Developer Platform: a web portal where a developer crea
 Where things stand (2026-11-30)
 Phases 0 to 3 are finished and tagged: phase-1, phase-2, phase-3.
 Phase 4 (plan: docs/Phase 4.md) is implemented: 4B GitOps setup, 4C GitOps deploy pipeline, 4D staging/production with approvals and the promotion gate, 4E Prometheus observability (template 1.2.0), 4F web pages (environment cards, Approvals, Observability, Settings), docs, runbooks and docs/demo.md.
-4A (Clerk auth) was built, then deliberately reverted: tag phase-4a-clerk keeps it.
-Next (final step): bring back real authentication from tag phase-4a-clerk, then turn APPROVAL_DISTINCT_APPROVER on.
+Phase 4 is complete. 4A (Clerk auth) was built, then reverted; the tag phase-4a-clerk is historical only.
+NO Clerk auth in this project (owner decision 2026-11-30). Never restore it from the tags.
 Check git status and git log --oneline -10 first. Several Phase 4 commits may not be pushed yet. The remote may be HTTPS; the owner pushes (SSH: git@github.com:AdityaOP007/Forgeflow.git).
 Decisions that must hold
-NO authentication until the whole project is finished. Local single-user mode: every request is the built-in admin (clerk_id 'local-admin'); the API refuses NODE_ENV=production and listens on 127.0.0.1 only. Real auth comes back at the very end from tag phase-4a-clerk.
+NO authentication, permanently. Local single-user mode: every request is the built-in admin (clerk_id 'local-admin'); the API refuses NODE_ENV=production and listens on 127.0.0.1 only.
 GitHub organization: forgeflow-aditya. App 1 (scaffolding: repos, commits, Actions status). App 2 (read-only Contents, installed only on forgeflow-gitops) is used only by Argo CD.
 Images: ghcr.io/forgeflow-aditya/<service>:<full commit sha>, published by the generated repo's CI. The cluster pulls with a classic token (read:packages only): GHCR_PULL_USERNAME / GHCR_PULL_TOKEN in apps/api/.env (about 90 day expiry).
 Cluster: kind cluster "forgeflow". Only the WORKER holds a restricted kubeconfig (secrets/worker-kubeconfig.yaml). The API process never runs kubectl or helm. All kubectl/helm calls go through the allowlist wrapper (apps/api/src/k8s/exec.ts), with no shell.

@@ -45,7 +45,7 @@ const envSchema = z.object({
   PROMETHEUS_URL: z.string().url().default('http://127.0.0.1:30120'),
   PROMETHEUS_TIMEOUT_MS: z.coerce.number().int().min(100).max(30000).default(5000),
   // Four-eyes rule for production approvals. Off in local single-user mode (one user
-  // cannot be two people); turned on when real authentication returns.
+  // cannot be two people). Kept and tested for setups with distinct users.
   APPROVAL_DISTINCT_APPROVER: z
     .enum(['true', 'false'])
     .default('false')

@@ -129,8 +129,8 @@ export function ApprovalsPage() {
         >
           <Info className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
-            Single-user mode: you can approve your own requests; four-eyes enforcement arrives with
-            authentication
+            Single-user mode: you can approve your own requests. The four-eyes rule
+            (APPROVAL_DISTINCT_APPROVER) only applies when requests come from distinct users.
           </span>
         </div>
       )}

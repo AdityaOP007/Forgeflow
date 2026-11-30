@@ -67,6 +67,6 @@ Work ONE checkpoint at a time. After each, show the evidence listed and stop for
 - The Observability page shows only data Prometheus actually collected.
 - No secrets in Git, responses or logs; the worker's RBAC is verified; all earlier tests still pass; CI is green.
 
-## Final step (later, not now)
+## Authentication
 
-Bring back real authentication from the tag phase-4a-clerk, then turn APPROVAL_DISTINCT_APPROVER on.
+Decided 2026-11-30: no Clerk (and no other sign-in) in this project. Local single-user mode is permanent. The tags phase-4a-clerk and phase-1-clerk are historical only.
