@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/35916034-283c-4555-a340-b4c61e192bdd
+
 # ForgeFlow
 
 ForgeFlow is an Internal Developer Platform (IDP) web portal that empowers engineering teams to scaffold, manage, and monitor microservices from standardized templates. It automates repository provisioning, CI/CD pipeline generation, deployment, and service monitoring through a single unified interface.
