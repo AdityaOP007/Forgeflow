@@ -202,7 +202,12 @@ async function verifyMetrics(baseUrl: string): Promise<void> {
         route: '/items/{item_id}',
       }) === 3,
     ],
-    ['no raw path label (999999 absent)', !text.includes('999999')],
+    // Only route LABELS are checked: sample values (latency sums, timestamps) can contain any
+    // digit run, so searching the whole text for the item id would be timing-dependent.
+    [
+      'no raw path in any route label (route="/items/999999" absent)',
+      ![...text.matchAll(/route="([^"]*)"/g)].some((m) => /\d/.test(m[1])),
+    ],
     ['/health and /metrics not measured', !/route="\/(health|metrics)/.test(text)],
   ];
   let failed = false;
@@ -418,7 +423,12 @@ async function main(): Promise<void> {
     }
     fs.rmSync(tempDir, { recursive: true, force: true });
     fs.rmSync(hostileDir, { recursive: true, force: true });
-    fs.rmSync(PIP_CACHE_DIR, { recursive: true, force: true });
+    try {
+      fs.rmSync(PIP_CACHE_DIR, { recursive: true, force: true });
+    } catch (err) {
+      // Never fail a verification that passed because a cache file could not be removed.
+      console.warn(`Could not remove pip cache ${PIP_CACHE_DIR}: ${(err as Error).message}`);
+    }
     console.log(`Cleaned up ${tempDir} and ${hostileDir}`);
   }
 }

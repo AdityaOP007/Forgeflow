@@ -273,13 +273,18 @@ describe('Observability — Checkpoint 4E', () => {
     expect(res.status).toBe(200);
     expect(Object.keys(res.body).sort()).toEqual([
       'available',
+      'end',
       'environment',
       'latest',
       'range',
       'series',
       'serviceId',
+      'start',
       'stepSeconds',
     ]);
+    const alignedEnd = NOW_S - (NOW_S % 60);
+    expect(res.body.end).toBe(alignedEnd);
+    expect(res.body.start).toBe(alignedEnd - 3600);
     expect(res.body).toMatchObject({
       available: true,
       serviceId: svc.id,
@@ -375,6 +380,8 @@ describe('Observability — Checkpoint 4E', () => {
       .set('Authorization', VIEWER);
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ available: false, stepSeconds: 60 });
+    // Even without data the window is reported, so the UI can draw the empty range.
+    expect(res.body.end - res.body.start).toBe(3600);
     expect(res.body.reason).toMatch(/No metrics collected yet/);
     expect(res.body.series).toEqual({
       requestRateByStatusClass: [],

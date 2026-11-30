@@ -662,6 +662,9 @@ export interface ServiceMetricsResponse {
   serviceId: string;
   environment: EnvironmentName;
   range: MetricsRange;
+  /** Window covered by the series, unix seconds (aligned to the step). */
+  start: number;
+  end: number;
   stepSeconds: number;
   series: ServiceMetricsSeries;
   latest: ServiceMetricsLatest;

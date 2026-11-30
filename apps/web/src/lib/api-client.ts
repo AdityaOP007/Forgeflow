@@ -1,4 +1,7 @@
 import type {
+  MetricsRange,
+  ObservabilitySummaryResponse,
+  ServiceMetricsResponse,
   ApprovalDecisionResponse,
   ApprovalItem,
   ApprovalSettingsResponse,
@@ -358,4 +361,18 @@ export async function fetchAuditLogs(
 
   const qs = params.toString();
   return apiRequest<PaginatedResponse<AuditLogItem>>(`/api/audit-logs${qs ? `?${qs}` : ''}`);
+}
+
+export async function fetchObservabilitySummary(): Promise<ObservabilitySummaryResponse> {
+  return apiRequest<ObservabilitySummaryResponse>('/api/observability/summary');
+}
+
+export async function fetchServiceMetrics(
+  serviceId: string,
+  environment: EnvironmentName,
+  range: MetricsRange
+): Promise<ServiceMetricsResponse> {
+  return apiRequest<ServiceMetricsResponse>(
+    `/api/services/${serviceId}/environments/${environment}/metrics?range=${range}`
+  );
 }

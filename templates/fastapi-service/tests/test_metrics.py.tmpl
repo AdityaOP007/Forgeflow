@@ -1,3 +1,5 @@
+import re
+
 from fastapi.testclient import TestClient
 
 from app.metrics import REGISTRY
@@ -48,7 +50,9 @@ def test_metrics_endpoint_exposes_series_without_raw_paths(client: TestClient) -
     assert "http_requests_total" in body
     assert "http_request_duration_seconds_bucket" in body
     assert 'route="/items/{item_id}"' in body
-    assert "987654" not in body
+    route_labels = re.findall(r'route="([^"]*)"', body)
+    assert route_labels
+    assert not any(any(ch.isdigit() for ch in label) for label in route_labels)
 
 
 def test_metrics_and_health_are_not_measured(client: TestClient) -> None:

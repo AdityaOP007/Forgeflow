@@ -24,19 +24,31 @@ import {
 } from '../../observability/prometheus.js';
 import { httpError } from '../deployments/service.js';
 
+/** The step-aligned window for a range ending now. */
+export function metricsWindow(range: MetricsRange, nowMs: number) {
+  const { seconds, stepSeconds } = RANGE_SETTINGS[range];
+  const now = Math.floor(nowMs / 1000);
+  const end = now - (now % stepSeconds);
+  return { now, start: end - seconds, end, stepSeconds };
+}
+
 function emptyMetrics(
   serviceId: string,
   environment: EnvironmentName,
   range: MetricsRange,
-  reason: string
+  reason: string,
+  nowMs: number
 ): ServiceMetricsResponse {
+  const w = metricsWindow(range, nowMs);
   return {
     available: false,
     reason,
     serviceId,
     environment,
     range,
-    stepSeconds: RANGE_SETTINGS[range].stepSeconds,
+    start: w.start,
+    end: w.end,
+    stepSeconds: w.stepSeconds,
     series: { requestRateByStatusClass: [], p95LatencySeconds: [], errorRatio5xx: [] },
     latest: { requestRate: null, p95LatencySeconds: null, errorRatio5xx: null },
   };
@@ -58,14 +70,15 @@ export async function getServiceMetrics(
     .where(and(eq(environments.service_id, serviceId), eq(environments.name, environment)))
     .limit(1);
   if (!env || !env.deployed_commit_sha) {
-    return emptyMetrics(serviceId, environment, range, `Not deployed to ${environment}`);
+    return emptyMetrics(serviceId, environment, range, `Not deployed to ${environment}`, now());
   }
   if (!templateSupportsMetrics(svc.template_version)) {
     return emptyMetrics(
       serviceId,
       environment,
       range,
-      `Template ${svc.template_version ?? 'unknown'} does not expose /metrics (1.2.0 or newer is needed)`
+      `Template ${svc.template_version ?? 'unknown'} does not expose /metrics (1.2.0 or newer is needed)`,
+      now()
     );
   }
 
@@ -79,15 +92,12 @@ export async function getServiceMetrics(
     );
   } catch (err) {
     if (err instanceof InvalidLabelValueError) {
-      return emptyMetrics(serviceId, environment, range, err.message);
+      return emptyMetrics(serviceId, environment, range, err.message, now());
     }
     throw err;
   }
 
-  const end = Math.floor(now() / 1000);
-  const alignedEnd = end - (end % settings.stepSeconds);
-  const start = alignedEnd - settings.seconds;
-  const step = settings.stepSeconds;
+  const { now: end, start, end: alignedEnd, stepSeconds: step } = metricsWindow(range, now());
 
   try {
     const present = await prom.query(queries.seriesPresent, end);
@@ -96,7 +106,8 @@ export async function getServiceMetrics(
         serviceId,
         environment,
         range,
-        'No metrics collected yet (Prometheus has no series for this service and environment)'
+        'No metrics collected yet (Prometheus has no series for this service and environment)',
+        now()
       );
     }
 
@@ -114,6 +125,8 @@ export async function getServiceMetrics(
       serviceId,
       environment,
       range,
+      start,
+      end: alignedEnd,
       stepSeconds: step,
       series: {
         requestRateByStatusClass: toStatusClassSeries(byClass),
@@ -128,7 +141,13 @@ export async function getServiceMetrics(
     };
   } catch (err) {
     if (err instanceof PrometheusUnavailableError) {
-      return emptyMetrics(serviceId, environment, range, `Prometheus unavailable: ${err.message}`);
+      return emptyMetrics(
+        serviceId,
+        environment,
+        range,
+        `Prometheus unavailable: ${err.message}`,
+        now()
+      );
     }
     throw err;
   }
